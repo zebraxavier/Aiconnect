@@ -1,12 +1,12 @@
 const $ = selector => document.querySelector(selector);
 const statusNames = { unpaid: 'Unpaid', review: 'Awaiting review', needs_update: 'New proof requested', confirmed: 'Confirmed' };
 const mailNames = { none: '—', pending: 'Pending', sending: 'Sending', sent: 'Sent', failed: 'Delivery failed' };
-const loginPanel = $('#login-panel');
 const dashboard = $('#dashboard');
 const review = $('#review');
 let currentPage = 1;
 let timer;
 let sequence = 0;
+let managedIdentity = true;
 
 function element(tag, value = '', className = '') {
   const node = document.createElement(tag);
@@ -23,7 +23,7 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401 && path !== 'session') showLogin();
+    if (response.status === 401) endSession();
     throw new Error(data.error || 'Something went wrong. Please try again.');
   }
   return data;
@@ -35,10 +35,11 @@ function notice(message = '', type = '', target = $('#admin-notice')) {
   target.hidden = !message;
 }
 
-function showLogin() {
+function endSession() {
   if (review.open) review.close();
   dashboard.hidden = true;
-  loginPanel.hidden = false;
+  $('#records').replaceChildren();
+  if (!managedIdentity) location.replace('/organizer/sign-in');
 }
 
 async function action(button, callback) {
@@ -169,30 +170,15 @@ async function reviewAction(id, operation, note) {
 
 async function start() {
   const session = await api('session');
-  if (!session.authenticated) {
-    showLogin();
-    if (!session.configured) notice('Organizer access is pending setup.');
-    return;
-  }
-  loginPanel.hidden = true;
+  managedIdentity = session.managedIdentity;
   dashboard.hidden = false;
-  $('#logout').hidden = session.managedIdentity;
+  $('#logout').hidden = managedIdentity;
   await load();
 }
 
-$('#login').addEventListener('submit', event => {
-  event.preventDefault();
-  const password = event.currentTarget.elements.password.value;
-  action(event.submitter, async () => {
-    await api('session', { password });
-    $('#login').reset();
-    await start();
-  });
-});
 $('#logout').addEventListener('click', event => action(event.currentTarget, async () => {
   await api('session', undefined, 'DELETE');
-  $('#records').replaceChildren();
-  showLogin();
+  endSession();
 }));
 $('#search').addEventListener('input', () => {
   clearTimeout(timer);

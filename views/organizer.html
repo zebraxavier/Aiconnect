@@ -9,13 +9,9 @@
   <script type="module" src="/organizer.js"></script>
 </head>
 <body>
-  <header class="site-header wrap"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✳</span><span>GENIUS<span class="brand-accent">SUMMIT</span></span></a><a class="quiet-link" href="/">Registration page</a></header>
+  <div class="site-bar"><header class="site-header wrap"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">GS</span><span>Genius Summit</span></a><a class="quiet-link" href="/">Student registration</a></header></div>
   <main class="wrap organizer">
     <div id="admin-notice" class="notice" role="status" hidden></div>
-    <section id="login-panel" class="form-panel login" hidden>
-      <p class="eyebrow">ORGANIZER ACCESS</p><h1>Sign in</h1><p class="intro">Review student registrations and payment screenshots.</p>
-      <form id="login" class="fields"><label class="full">Organizer password<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label><button type="submit" class="primary full">Sign in</button></form>
-    </section>
     <section id="dashboard" hidden>
       <div class="admin-title"><div><p class="eyebrow">ORGANIZER DESK</p><h1>Registrations</h1></div><div class="admin-actions"><a class="secondary" href="/api/summit/admin/export">Download Excel</a><button id="logout" class="secondary">Sign out</button></div></div>
       <div class="stats" id="stats"></div>

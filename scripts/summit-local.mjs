@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { handleSummit } from '../lib/summit-api.mjs';
-import { page } from '../lib/summit-pages.mjs';
+import { organizerPage, organizerSignInPage, page } from '../lib/summit-pages.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const demo = process.argv.includes('--demo');
@@ -76,7 +76,7 @@ const bucket = {
   },
 };
 
-const env = { ...process.env, DB: db, BUCKET: bucket, ADMIN_EMAIL: undefined };
+const env = { ...process.env, DB: db, BUCKET: bucket, LOCAL_ORGANIZER: true };
 if (demo) {
   const outbox = resolve(data, 'outbox');
   await mkdir(outbox, { recursive: true });
@@ -93,10 +93,12 @@ if (demo) {
 const assets = new Map([
   ['/summit.css', 'text/css; charset=utf-8'], ['/registration.js', 'text/javascript; charset=utf-8'],
   ['/summit-motion.js', 'text/javascript; charset=utf-8'],
-  ['/organizer.js', 'text/javascript; charset=utf-8'], ['/summit-hero.webp', 'image/webp'], ['/demo-qr.png', 'image/png'],
+  ['/organizer.js', 'text/javascript; charset=utf-8'], ['/organizer-sign-in.js', 'text/javascript; charset=utf-8'],
+  ['/demo-qr.png', 'image/png'],
 ]);
 const registration = await readFile(resolve(root, 'views/registration.html'), 'utf8');
 const organizer = await readFile(resolve(root, 'views/organizer.html'), 'utf8');
+const organizerSignIn = await readFile(resolve(root, 'views/organizer-sign-in.html'), 'utf8');
 const host = '127.0.0.1';
 const port = Number(process.env.SUMMIT_PORT || 3000);
 
@@ -111,7 +113,8 @@ const server = createServer(async (incoming, outgoing) => {
     if (pathname.startsWith('/api/summit/')) response = await handleSummit(request, env);
     else if (request.method === 'GET' || request.method === 'HEAD') {
       if (pathname === '/') response = page(request, registration);
-      if (pathname === '/admin' || pathname === '/admin/') response = page(request, organizer);
+      if (pathname === '/admin' || pathname === '/admin/') response = await organizerPage(request, env, organizer);
+      if (pathname === '/organizer/sign-in' || pathname === '/organizer/sign-in/') response = organizerSignInPage(request, env, organizerSignIn);
       if (assets.has(pathname)) {
         const body = request.method === 'HEAD' ? null : Readable.toWeb(createReadStream(resolve(root, 'public', pathname.slice(1))));
         response = new Response(body, { headers: { 'Content-Type': assets.get(pathname), 'X-Content-Type-Options': 'nosniff' } });
@@ -132,5 +135,5 @@ const server = createServer(async (incoming, outgoing) => {
 
 server.listen(port, host, () => {
   console.log(`Genius Summit ${demo ? 'demo' : 'local'} running at http://${host}:${server.address().port}/`);
-  if (demo) console.log('Organizer demo password: summit-demo-2026');
+  if (demo) console.log(`Organizer sign-in: http://${host}:${server.address().port}/organizer/sign-in`);
 });

@@ -2,7 +2,7 @@ import handler from "vinext/server/fetch-handler";
 import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 import { handleSummit } from "../lib/summit-api.mjs";
-import { page } from "../lib/summit-pages.mjs";
+import { organizerPage, page, privateNotFound } from "../lib/summit-pages.mjs";
 import registrationHtml from "../views/registration.html?raw";
 import organizerHtml from "../views/organizer.html?raw";
 
@@ -12,7 +12,8 @@ const worker = {
     if (path.startsWith('/api/summit/')) return handleSummit(request, env);
     if (request.method === 'GET' || request.method === 'HEAD') {
       if (path === '/') return page(request, registrationHtml);
-      if (path === '/admin' || path === '/admin/') return page(request, organizerHtml);
+      if (path === '/admin' || path === '/admin/') return organizerPage(request, env, organizerHtml);
+      if (path === '/organizer/sign-in' || path === '/organizer/sign-in/') return privateNotFound(request);
     }
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and

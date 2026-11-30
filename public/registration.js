@@ -88,6 +88,11 @@ function renderStatus() {
 
 function routeRegistration(focus = true) {
   if (!registration) return show('details', focus);
+  const interest = detailsForm.elements.interest;
+  if (interest.value !== registration.interest) {
+    interest.value = registration.interest;
+    interest.dispatchEvent(new Event('change'));
+  }
   if (!registration.emailVerified || !registration.phoneVerified) return renderVerification();
   if (registration.status === 'unpaid' && !registration.deferred) return renderPayment();
   return renderStatus();

@@ -4,31 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Register for Genius Summit, a student technology conference.">
-  <meta name="theme-color" content="#111016">
+  <meta name="theme-color" content="#f2f4f0">
   <title>Genius Summit | Student Registration</title>
   <link rel="stylesheet" href="/summit.css">
   <script type="module" src="/registration.js"></script>
   <script type="module" src="/summit-motion.js"></script>
 </head>
 <body>
-  <header class="site-header wrap">
-    <a class="brand" href="/" aria-label="Genius Summit home"><span class="brand-mark" aria-hidden="true">✳</span><span>GENIUS<span class="brand-accent">SUMMIT</span></span></a>
-    <a class="quiet-link" href="/admin">Organizer access</a>
-  </header>
+  <div class="site-bar">
+    <header class="site-header wrap">
+      <a class="brand" href="/" aria-label="Genius Summit home"><span class="brand-mark" aria-hidden="true">GS</span><span>Genius Summit</span></a>
+      <a class="quiet-link" href="#registration">Register</a>
+    </header>
+  </div>
   <main class="registration wrap">
     <aside class="poster" aria-label="About Genius Summit">
       <div class="poster-copy">
-        <p class="eyebrow event-label">STUDENT TECHNOLOGY SUMMIT</p>
-        <h1>Genius<br><em>Summit.</em></h1>
-        <p>Meet student builders across AI, software, cybersecurity, and engineering.</p>
+        <p class="eyebrow event-label">Student technology summit</p>
+        <h1>Genius <span>Summit</span></h1>
+        <p>For students building in AI, software, cybersecurity, and robotics.</p>
       </div>
       <div class="poster-circuit" data-circuit>
         <canvas aria-hidden="true"></canvas>
-        <button class="motion-toggle" type="button" aria-label="Pause circuit animation" hidden><span aria-hidden="true"></span></button>
+        <button class="motion-toggle" type="button" aria-label="Pause schematic animation" hidden><span aria-hidden="true"></span></button>
       </div>
-      <div class="poster-ticket"><span class="ticket-icon" aria-hidden="true">✦</span><div><strong>Student pass</strong><span>One registration per attendee</span></div><strong class="fee" data-fee></strong></div>
+      <div class="poster-ticket"><span>Student pass</span><strong class="fee" data-fee></strong></div>
     </aside>
-    <section class="form-panel" aria-label="Registration">
+    <section class="form-panel" id="registration" aria-label="Registration">
       <ol class="steps" aria-label="Registration progress" data-stage="1">
         <li data-step="1" aria-current="step"><span>1</span> Details</li>
         <li data-step="2"><span>2</span> Verification</li>
@@ -36,10 +38,9 @@
       </ol>
       <div id="notice" class="notice" role="status" hidden></div>
       <section data-view="details">
-        <p class="eyebrow">STUDENT REGISTRATION</p>
-        <h2 tabindex="-1">Reserve your spot</h2>
-        <p class="intro">Start with your student details. We’ll verify your email and mobile before payment.</p>
-        <form id="details" class="fields">
+        <h2 tabindex="-1">Student registration</h2>
+        <p class="intro">Enter your details and verify your email and mobile before paying.</p>
+        <form id="details" class="fields" method="post">
           <label>Full name<input name="name" autocomplete="name" placeholder="e.g. Ananya Kumar" maxlength="100" required></label>
           <label>College / University<input name="college" autocomplete="organization" placeholder="Enter your college name" maxlength="160" required></label>
           <label>Degree / Programme<input name="degree" placeholder="e.g. B.E. Computer Science" maxlength="100" required></label>
@@ -49,19 +50,18 @@
           <label class="full">Address<textarea name="address" autocomplete="street-address" rows="2" placeholder="Street address, city and postal code" maxlength="500" required></textarea></label>
           <button class="primary full" type="submit">Save and continue</button>
         </form>
-        <p class="fineprint"><span aria-hidden="true">◈</span> Your details are used to manage your registration and payment.</p>
+        <p class="fineprint">We use your details to manage registration and payment.</p>
       </section>
       <section data-view="verify" hidden>
-        <p class="eyebrow">CONTACT VERIFICATION</p>
         <h2 tabindex="-1">Verify your contacts</h2>
-        <p class="intro">Enter the separate codes sent to your email and mobile number.</p>
+        <p class="intro">Request a code for each contact and enter it below.</p>
         <div class="verification-list">
-          <form class="verification" data-channel="email">
+          <form class="verification" data-channel="email" method="post">
             <div class="verification-heading"><div><strong>Email address</strong><p data-contact></p></div><button type="button" data-send class="secondary">Send code</button></div>
             <div class="code-row" data-code-row hidden><label>Verification code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label><button class="secondary" type="submit">Verify email</button></div>
             <p class="channel-note" data-channel-note aria-live="polite" hidden></p>
           </form>
-          <form class="verification" data-channel="phone">
+          <form class="verification" data-channel="phone" method="post">
             <div class="verification-heading"><div><strong>Mobile number</strong><p data-contact></p></div><button type="button" data-send class="secondary">Send code</button></div>
             <div class="code-row" data-code-row hidden><label>Verification code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000" required></label><button class="secondary" type="submit">Verify mobile</button></div>
             <p class="channel-note" data-channel-note aria-live="polite" hidden></p>
@@ -71,11 +71,10 @@
         <button class="text-button" id="edit-details">Edit student details</button>
       </section>
       <section data-view="payment" hidden>
-        <p class="eyebrow">STUDENT PASS</p>
         <h2 tabindex="-1">Complete payment</h2>
         <p class="intro">Scan the QR with your UPI app, then upload the payment screenshot for review.</p>
         <div class="payment-card"><div class="qr" id="qr"><img id="qr-image" alt="UPI payment QR code" hidden><span id="qr-unavailable">QR pending</span></div><div><span class="eyebrow">TOTAL AMOUNT</span><strong class="amount" data-fee></strong><p id="payee"></p><p id="payment-help" class="muted"></p></div></div>
-        <form id="payment" class="fields">
+        <form id="payment" class="fields" method="post" enctype="multipart/form-data">
           <label class="full">Payment screenshot<span class="upload-zone"><strong>Choose screenshot</strong><span id="file-name">PNG, JPG or WebP · up to 5 MB</span><input name="proof" id="proof" type="file" accept="image/png,image/jpeg,image/webp" required></span></label>
           <label class="full">UPI transaction reference <span class="optional">Optional</span><input name="reference" placeholder="Enter your UTR or transaction ID" maxlength="40"></label>
           <button class="primary full" id="submit-proof" type="submit">Submit for verification</button>
@@ -84,7 +83,6 @@
       </section>
       <section data-view="status" hidden>
         <div class="status-icon" aria-hidden="true">✓</div>
-        <p class="eyebrow" id="status-label">REGISTRATION STATUS</p>
         <h2 id="status-title" tabindex="-1"></h2>
         <p class="intro" id="status-copy"></p>
         <div class="reference-card"><span>Registration reference</span><strong id="registration-id"></strong></div>
@@ -94,6 +92,6 @@
       <noscript><p>Enable JavaScript to register.</p></noscript>
     </section>
   </main>
-  <footer class="site-footer wrap"><span>© Genius Summit</span><span>Student registrations</span></footer>
+  <footer class="site-footer wrap">© Genius Summit</footer>
 </body>
 </html>
