@@ -1,4 +1,6 @@
-﻿const board = { width: 408, height: 232, coreX: 204, coreY: 116 };
+import { mountAnimatedCanvas } from './summit-canvas.js';
+
+const board = { width: 408, height: 232, coreX: 204, coreY: 116 };
 const moduleWidth = 106;
 const moduleHeight = 42;
 const modules = [
@@ -127,80 +129,17 @@ function drawCore(ctx) {
 }
 
 function mountSchematic(root) {
-  const canvas = root.querySelector('canvas');
-  const toggle = root.querySelector('button');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
   const interest = document.querySelector('#details select[name="interest"]');
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let frame = null;
-  let previous;
-  let elapsed = 0;
-  let viewport;
-  let inView = false;
-  let paused = false;
-
-  function paint() {
-    if (!viewport) return;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(viewport.scale, 0, 0, viewport.scale, viewport.x, viewport.y);
-    ctx.lineCap = 'square';
-    ctx.lineJoin = 'bevel';
+  const paint = mountAnimatedCanvas(root, board, (ctx, elapsed) => {
     const selection = modules.some(module => module.interest === interest?.value) ? interest.value : '';
     drawOutline(ctx);
     for (const module of modules) {
-      drawTrace(ctx, module, selection, elapsed / 1000);
+      drawTrace(ctx, module, selection, elapsed);
       drawModule(ctx, module, selection);
     }
     drawCore(ctx);
-  }
-
-  function tick(timestamp) {
-    if (previous !== undefined) elapsed += Math.min(50, timestamp - previous);
-    previous = timestamp;
-    paint();
-    frame = requestAnimationFrame(tick);
-  }
-
-  function syncMotion() {
-    toggle.hidden = reducedMotion.matches;
-    const play = viewport && !reducedMotion.matches && !paused && inView && !document.hidden;
-    if (play && frame === null) frame = requestAnimationFrame(tick);
-    if (!play && frame !== null) {
-      cancelAnimationFrame(frame);
-      frame = null;
-      previous = undefined;
-    }
-  }
-
-  function resize() {
-    const { width, height } = canvas.getBoundingClientRect();
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
-    const scale = Math.min(canvas.width / board.width, canvas.height / board.height);
-    viewport = scale ? { scale, x: (canvas.width - board.width * scale) / 2, y: (canvas.height - board.height * scale) / 2 } : null;
-    paint();
-    syncMotion();
-  }
-
-  toggle.addEventListener('click', () => {
-    paused = !paused;
-    toggle.toggleAttribute('data-paused', paused);
-    toggle.setAttribute('aria-label', paused ? 'Play schematic animation' : 'Pause schematic animation');
-    syncMotion();
   });
-  interest?.addEventListener('change', paint);
-  reducedMotion.addEventListener('change', syncMotion);
-  document.addEventListener('visibilitychange', syncMotion);
-  new IntersectionObserver(([entry]) => {
-    inView = entry.isIntersecting;
-    syncMotion();
-  }).observe(root);
-  new ResizeObserver(resize).observe(canvas);
-  resize();
+  if (paint) interest?.addEventListener('change', paint);
 }
 
 const circuit = document.querySelector('[data-circuit]');

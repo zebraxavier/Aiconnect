@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" class="event-document">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14221b">
+  <meta name="description" content="Genius Summit is a student technology event for AI, software development, cybersecurity, and robotics.">
+  <title>Genius Summit | Student Technology Event</title>
+  <link rel="stylesheet" href="/summit.css">
+  <link rel="stylesheet" href="/landing.css">
+  <script type="module" src="/landing.js"></script>
+  <script type="module" src="/summit-motion.js"></script>
+</head>
+<body class="landing-page">
+  <a class="skip-link" href="#event-main">Skip to content</a>
+  <div class="event-top">
+    <header class="event-header wrap">
+      <a class="brand event-brand" href="/" aria-label="Genius Summit home"><span class="brand-mark" aria-hidden="true">GS</span><span>Genius Summit</span></a>
+      <nav class="event-nav" aria-label="Event navigation">
+        <a href="#focus" class="event-nav-focus">Focus areas</a>
+        <a href="#registration" class="event-nav-register">Registration</a>
+      </nav>
+    </header>
+    <main id="event-main">
+      <section class="event-hero wrap" aria-labelledby="event-title">
+        <div class="event-hero-copy">
+          <p class="eyebrow event-kicker">Student technology summit</p>
+          <h1 id="event-title">Genius <span>Summit</span></h1>
+          <p class="event-description">A technical event for students interested in AI, software development, cybersecurity, and robotics.</p>
+          <a class="event-explore" href="#focus">Explore focus areas</a>
+        </div>
+        <div class="event-board" data-circuit>
+          <canvas aria-hidden="true"></canvas>
+          <button class="motion-toggle" type="button" data-animation="processor" aria-label="Pause processor animation" hidden><span aria-hidden="true"></span></button>
+        </div>
+      </section>
+      <section id="focus" class="event-focus" aria-labelledby="focus-title">
+        <div class="wrap">
+          <div class="event-section-head" data-event-reveal>
+            <h2 id="focus-title">Technical focus areas</h2>
+            <p>Choose an area to prefill your registration, or choose later on the form.</p>
+          </div>
+          <ul class="event-tracks" aria-label="Focus areas" data-event-reveal>
+            <li>
+              <button class="track-card" type="button" data-interest="AI &amp; Data Science" aria-pressed="false">
+                <span class="track-glyph glyph-data" aria-hidden="true"></span>
+                <span class="track-title">AI &amp; Data Science</span>
+                <span class="track-description">Machine learning, data analysis, and applied AI.</span>
+              </button>
+            </li>
+            <li>
+              <button class="track-card" type="button" data-interest="Software Development" aria-pressed="false">
+                <span class="track-glyph glyph-software" aria-hidden="true"></span>
+                <span class="track-title">Software Development</span>
+                <span class="track-description">Building, testing, and shipping software.</span>
+              </button>
+            </li>
+            <li>
+              <button class="track-card" type="button" data-interest="Cybersecurity" aria-pressed="false">
+                <span class="track-glyph glyph-security" aria-hidden="true"></span>
+                <span class="track-title">Cybersecurity</span>
+                <span class="track-description">Secure systems, networks, and defensive tools.</span>
+              </button>
+            </li>
+            <li>
+              <button class="track-card" type="button" data-interest="Robotics &amp; Engineering" aria-pressed="false">
+                <span class="track-glyph glyph-robotics" aria-hidden="true"></span>
+                <span class="track-title">Robotics &amp; Engineering</span>
+                <span class="track-description">Embedded systems, sensors, and automation.</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </section>
+      <section id="registration" class="event-join" aria-labelledby="join-title">
+        <div class="event-join-panel wrap" data-event-reveal>
+          <div>
+            <h2 id="join-title">Register for Genius Summit</h2>
+            <p>Start with your student details. Verify your email and mobile before payment.</p>
+            <p class="event-selected" data-selected-interest role="status" hidden></p>
+          </div>
+          <a class="event-register-button" data-register href="/register">Register</a>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer class="site-footer wrap">© Genius Summit</footer>
+</body>
+</html>

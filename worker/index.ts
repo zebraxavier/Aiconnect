@@ -3,6 +3,7 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 import { handleSummit } from "../lib/summit-api.mjs";
 import { organizerPage, page, privateNotFound } from "../lib/summit-pages.mjs";
+import landingHtml from "../views/landing.html?raw";
 import registrationHtml from "../views/registration.html?raw";
 import organizerHtml from "../views/organizer.html?raw";
 
@@ -11,7 +12,8 @@ const worker = {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/summit/')) return handleSummit(request, env);
     if (request.method === 'GET' || request.method === 'HEAD') {
-      if (path === '/') return page(request, registrationHtml);
+      if (path === '/') return page(request, landingHtml);
+      if (path === '/register' || path === '/register/') return page(request, registrationHtml);
       if (path === '/admin' || path === '/admin/') return organizerPage(request, env, organizerHtml);
       if (path === '/organizer/sign-in' || path === '/organizer/sign-in/') return privateNotFound(request);
     }

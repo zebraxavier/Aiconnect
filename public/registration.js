@@ -181,6 +181,14 @@ paymentForm.addEventListener('submit', event => {
 for (const button of detailsForm.querySelectorAll('button')) button.disabled = true;
 api('/registration').then(data => {
   ({ settings, registration } = data);
+  if (!registration) {
+    const requestedInterest = new URL(location.href).searchParams.get('interest');
+    const interest = detailsForm.elements.interest;
+    if (requestedInterest && Array.from(interest.options).some(option => option.value === requestedInterest)) {
+      interest.value = requestedInterest;
+      interest.dispatchEvent(new Event('change'));
+    }
+  }
   for (const node of document.querySelectorAll('[data-fee]')) node.textContent = settings.fee || 'Fee pending';
   detailsForm.querySelector('button').disabled = false;
   routeRegistration(false);

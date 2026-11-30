@@ -91,11 +91,14 @@ if (demo) {
 }
 
 const assets = new Map([
+  ['/landing.css', 'text/css; charset=utf-8'], ['/landing.js', 'text/javascript; charset=utf-8'],
+  ['/summit-canvas.js', 'text/javascript; charset=utf-8'],
   ['/summit.css', 'text/css; charset=utf-8'], ['/registration.js', 'text/javascript; charset=utf-8'],
   ['/summit-motion.js', 'text/javascript; charset=utf-8'],
   ['/organizer.js', 'text/javascript; charset=utf-8'], ['/organizer-sign-in.js', 'text/javascript; charset=utf-8'],
   ['/demo-qr.png', 'image/png'],
 ]);
+const landing = await readFile(resolve(root, 'views/landing.html'), 'utf8');
 const registration = await readFile(resolve(root, 'views/registration.html'), 'utf8');
 const organizer = await readFile(resolve(root, 'views/organizer.html'), 'utf8');
 const organizerSignIn = await readFile(resolve(root, 'views/organizer-sign-in.html'), 'utf8');
@@ -112,7 +115,8 @@ const server = createServer(async (incoming, outgoing) => {
     let response;
     if (pathname.startsWith('/api/summit/')) response = await handleSummit(request, env);
     else if (request.method === 'GET' || request.method === 'HEAD') {
-      if (pathname === '/') response = page(request, registration);
+      if (pathname === '/') response = page(request, landing);
+      if (pathname === '/register' || pathname === '/register/') response = page(request, registration);
       if (pathname === '/admin' || pathname === '/admin/') response = await organizerPage(request, env, organizer);
       if (pathname === '/organizer/sign-in' || pathname === '/organizer/sign-in/') response = organizerSignInPage(request, env, organizerSignIn);
       if (assets.has(pathname)) {
