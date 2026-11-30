@@ -26,6 +26,7 @@ function notice(message = '', type = '') {
 
 function show(view, focus = true) {
   const active = { details: 1, verify: 2, payment: 3, status: 3 }[view];
+  $('.steps').dataset.stage = active;
   for (const item of document.querySelectorAll('[data-step]')) {
     const step = Number(item.dataset.step);
     item.classList.toggle('done', step < active);

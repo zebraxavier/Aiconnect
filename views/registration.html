@@ -8,6 +8,7 @@
   <title>Genius Summit | Student Registration</title>
   <link rel="stylesheet" href="/summit.css">
   <script type="module" src="/registration.js"></script>
+  <script type="module" src="/summit-motion.js"></script>
 </head>
 <body>
   <header class="site-header wrap">
@@ -17,14 +18,18 @@
   <main class="registration wrap">
     <aside class="poster" aria-label="About Genius Summit">
       <div class="poster-copy">
-        <p class="eyebrow event-label">THE STUDENT TECH SUMMIT</p>
+        <p class="eyebrow event-label">STUDENT TECHNOLOGY SUMMIT</p>
         <h1>Genius<br><em>Summit.</em></h1>
-        <p>A gathering for students curious about technology, design, and what they can build together.</p>
+        <p>Meet student builders across AI, software, cybersecurity, and engineering.</p>
+      </div>
+      <div class="poster-circuit" data-circuit>
+        <canvas aria-hidden="true"></canvas>
+        <button class="motion-toggle" type="button" aria-label="Pause circuit animation" hidden><span aria-hidden="true"></span></button>
       </div>
       <div class="poster-ticket"><span class="ticket-icon" aria-hidden="true">✦</span><div><strong>Student pass</strong><span>One registration per attendee</span></div><strong class="fee" data-fee></strong></div>
     </aside>
     <section class="form-panel" aria-label="Registration">
-      <ol class="steps" aria-label="Registration progress">
+      <ol class="steps" aria-label="Registration progress" data-stage="1">
         <li data-step="1" aria-current="step"><span>1</span> Details</li>
         <li data-step="2"><span>2</span> Verification</li>
         <li data-step="3"><span>3</span> Payment</li>

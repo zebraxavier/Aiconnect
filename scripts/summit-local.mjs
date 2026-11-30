@@ -92,6 +92,7 @@ if (demo) {
 
 const assets = new Map([
   ['/summit.css', 'text/css; charset=utf-8'], ['/registration.js', 'text/javascript; charset=utf-8'],
+  ['/summit-motion.js', 'text/javascript; charset=utf-8'],
   ['/organizer.js', 'text/javascript; charset=utf-8'], ['/summit-hero.webp', 'image/webp'], ['/demo-qr.png', 'image/png'],
 ]);
 const registration = await readFile(resolve(root, 'views/registration.html'), 'utf8');
