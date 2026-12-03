@@ -1,73 +1,250 @@
-﻿# Genius Summit registration
+# Exploring Agentic AI workshop registration
 
-Genius Summit is the working name for a student technology event. Students enter their name, address, college, degree, mobile, email, and field of interest. The server saves their details before verification or payment. After both OTP checks, students can pay by UPI, upload a screenshot, or return later using the same browser.
+Registration for **Exploring Agentic AI: From Concepts to Real-World Applications**, an AI workshop hosted by the Department of Computer Science (MCA), KGiSL Institute of Information Management.
 
-[Open the private Sites preview](https://genius-summit-registration.xkcreation359.chatgpt.site)
+| Detail | Value |
+| --- | --- |
+| Date | 12 December 2026, Saturday |
+| Time | 10:00 AM to 4:30 PM |
+| Venue | KGiSL IIM Auditorium |
+| Registration fee | ₹150 |
+| Director | Dr. P. Krishnapriya |
+| HoD | Dr. S. Saranya, +91 95789 33371 |
+| Event Coordinator | Mrs. R. Gomathi, Assistant Professor, +91 87540 98868 |
 
-## Event landing and registration
+Students enter their details and verify their email, then pay by UPI and submit a screenshot with the UTR. Organizers review the payment, send a confirmation email and export the list to Excel.
 
-The home route `/` introduces the summit and scrolls through four technical focus areas to the Register action. The registration form opens at `/register`. A focus card preselects the corresponding interest for a new registration. The form keeps its saved interest when a student returns with an existing browser session.
+The frontend uses React JSX and retains the existing styles and browser interactions. Express on Node.js serves the pages and API. SQLite stores registrations and Nodemailer handles SMTP.
 
-The landing page uses a large tilted circuit canvas, section reveals, and a distinct registration panel. The hero and form share the same animation lifecycle for resizing, pause controls, reduced motion, and offscreen suspension.
+## Try it on your computer
 
-## Registration design
-
-The visual system uses a forest-green schematic panel, light form surfaces, and a shared organizer theme. The auditorium photo was removed. The hero is drawn in Canvas from four labeled modules for AI, software, security, and robotics. Selecting a matching field of interest highlights its trace and module. The animation offers a pause button, respects reduced motion, and suspends rendering offscreen or in a hidden tab.
-
-The student form links back to the event overview. The step indicator tracks Details, Verification, and Payment and stacks its labels at narrow widths. Organizer entry is available through the protected dashboard route.
-
-## Organizer access
-
-- Hosted organizers sign in through Sites with the ChatGPT account configured in `ADMIN_EMAIL`, then open `/admin`. The existing hosted preview has owner-only access.
-- The Worker checks the trusted Sites account ID and email headers before it serves dashboard HTML. The email must match the configured organizer exactly, ignoring case. The page returns 404 for unauthorized requests at the application layer.
-- The session check, registration list, payment screenshots, review actions, and Excel export each require organizer authorization. Private page responses use `no-store` and `noindex`. Proof files stay in private storage.
-- The local Node server uses a signed, HTTP-only organizer session cookie after password sign-in. The local sign-in route and password endpoint are disabled on the hosted Worker.
-
-## Run the local demo
-
-Use Node.js 24 or newer.
+You need Node.js 24 or newer.
 
 ```powershell
+npm.cmd ci --omit=dev
 npm.cmd run demo
 ```
 
-Open [the event landing page](http://127.0.0.1:3000/), [student registration](http://127.0.0.1:3000/register), or [local organizer sign-in](http://127.0.0.1:3000/organizer/sign-in). The demo organizer password is `summit-demo-2026`. Both demo codes are shown on screen and the demo QR carries no payment instructions. Use a sample PNG, JPG, or WebP to try proof review. Confirmation messages go to `.summit-data/demo/outbox/`.
-
-## Configure live services
-
-Use Sites runtime settings for the hosted app. For loopback operation, copy [the environment template](.env.example) to `.env` and run `npm.cmd run local` in the project folder. Keep provider credentials in runtime settings.
-
-| Setting | Purpose |
+| Page | Address |
 | --- | --- |
-| `ADMIN_EMAIL` | Hosted organizer’s ChatGPT email |
-| `ADMIN_PASSWORD` | Local organizer password with at least 12 characters |
-| `APP_SECRET` | Random secret of at least 32 characters for email OTPs and local organizer sessions |
-| `RESEND_API_KEY`, `MAIL_FROM` | Email provider and verified sender for OTPs and confirmations |
-| `TWILIO_VERIFY_SERVICE_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` | SMS OTP provider |
-| `PAYMENT_AMOUNT`, `PAYMENT_PAYEE`, `PAYMENT_QR_URL` | INR amount, recipient name, and official UPI QR as an HTTPS image URL or image data URL |
+| Event page | http://127.0.0.1:3000/ |
+| Student registration | http://127.0.0.1:3000/register |
+| Organizer sign-in | http://127.0.0.1:3000/organizer/sign-in |
 
-The actual event name, official QR and fee, and live SMS and email provider settings are launch inputs. Run the demo for end-to-end testing with synthetic data.
+The demo organizer password is `summit-demo-2026`. Verification codes appear on screen, and the demo QR cannot take money. Use any PNG, JPG or WebP as a sample screenshot. Confirmation emails are written to `.summit-data/demo/outbox/`.
+
+## How it works
+
+### Student
+
+1. **Event page.** Host logos, event details and the nine-stop agenda timeline, which ends at the student pass. Organizer contacts and registration help follow. A name typed there appears on the pass and carries over to the form.
+2. **Details.** Fill in the form, including your mobile number. Click **Send OTP** beside your email to save your details and receive a six-digit code. Enter the code in the same form. It is valid for 10 minutes and five attempts, and resend unlocks after 45 seconds.
+3. **Payment.** Scan the KGISL IIM QR and enter the registration fee in your UPI app. Upload the successful payment screenshot and enter its UTR, or choose Pay later.
+4. **Your pass.** The last stop shows the status, the organizer's note if a new screenshot is needed, and a downloadable pass image after confirmation.
+
+The current student can return on the same browser for up to 30 days. On a shared device, use **Start another registration** to clear the form and let the next student verify their own email. The previous record stays in the organizer dashboard.
+
+### Organizer
+
+1. Sign in at `/organizer/sign-in`. The dashboard is at `/admin` and returns 404 to guests.
+2. Filter by payment status or track, or search by name, college, email, mobile or reference.
+3. Open **Awaiting review**. The oldest submission comes first, with the screenshot beside the details.
+4. Approve the payment, or request a new screenshot with a ready-made or custom reason. The screenshot request and its reason are emailed to the student.
+5. A failed send leaves a retry button in the registration details. The **New proof requested** filter shows screenshot requests and their email status. The dashboard also offers an Excel export.
+6. To erase a registration, open its details, click **Delete registration**, and confirm. This removes the record and its stored payment screenshot.
+
+Students must enter the 12-digit UPI reference (UTR/RRN) shown on their receipt. The app blocks a reference or an exact screenshot already submitted for a different registration. Compare the amount, date and UTR with the credit in the college bank account before clicking **Verify payment and send confirmation email**.
+
+## Event content
+
+Added on 30 November 2026 from the two official posters. The design theme was kept.
+
+| Time | Agenda |
+| --- | --- |
+| 10:00 to 10:05 AM | Prayer Song |
+| 10:05 to 10:10 AM | Welcome Address |
+| 10:10 to 10:55 AM | Session 1: Introduction to KGiSL IIM. Dr. S. Saranya, HoD |
+| 10:55 AM to 12:15 PM | Session 2: Introduction to Agentic AI and Intelligent Agents. Dr. P. Krishnapriya, Director |
+| 12:15 to 1:00 PM | Session 3: AI in Action: From Intelligent Agents to Personal Assistants. Mr. T. R. Kishore Kumar, KGiSL-IIM Alumni, Software Engineer, Bosch Global Software Technologies, Coimbatore |
+| 1:00 to 2:00 PM | Lunch |
+| 2:00 to 3:30 PM | Session 4: Real-World Applications of Agentic AI. Mr. E. Xavier Leonard, II MCA |
+| 3:30 to 4:00 PM | SOI Campus Visit |
+| 4:00 to 4:30 PM | Valedictory Session and Refreshments |
+
+- The agenda and organizer names are in `frontend/pages/Landing.jsx`.
+- Date, time, venue, contact and fee are in `backend/lib/summit-event.mjs`. Server settings override them.
+- The event name replaces "Genius Summit" on the pages, pass, emails and Excel file name. Registration references still start with `GS-`, so existing records and links keep working.
+- The logos in `frontend/public/logos` (KGiSL-IIM, KG Genius Labs, Institution's Innovation Council) were cut from the 1131-pixel poster. Replace them with the original files when available, keeping the same names.
+
+## What changed in the redesign
+
+Completed on 30 November 2026 in two rounds. Round one replaced the design. Round two, after feedback, removed the "Pick a track" cards from the event page and made the site timeline based. It replaces the earlier plum, coral and cream timeline design.
+
+### Problems in the previous version
+
+| Problem | Result now |
+| --- | --- |
+| The landing HTML had moved to new class names that `landing.css` did not define, so the hero was unstyled | Landing page rebuilt |
+| "Start your registration" was pale pink on cream and almost invisible | Dark text on every track colour |
+| Track cards were mostly empty boxes | Removed. Students choose a field of interest on the form |
+| The event page had no date, venue or fee | Shown on the page, from the poster details or server settings |
+| Fonts loaded from Google | Fonts are stored in `public/fonts`, and the content security policy allows only local fonts and styles |
+| `/favicon.ico` request returned 404 | Pages link to a new icon, which the server now serves |
+| No automated tests in the project | `npm test` runs nine end-to-end checks |
+
+### Timeline theme
+
+- **Event page:** a lanyard runs down the centre as the timeline, with agenda cards alternating left and right, times on the opposite side, and numbered purple markers for the four sessions. It draws as visitors scroll and ends at the hanging pass and Register.
+- **Phones:** the line moves to the left and the cards stack in one column.
+- **Registration help:** common questions sit below the organizer contacts.
+- **Registration:** Details, Payment and Your pass open in place on a vertical timeline. Email verification is part of Details.
+- **Organizer:** each record shows a timeline with times, from details saved to confirmation email sent. The main list remains a table for scanning and filtering.
+
+### Device support
+
+| Device | Layout |
+| --- | --- |
+| Closed foldables and small phones (280 to 340 px) | One column, full-width code boxes and buttons |
+| Phones | Line on the left, cards stacked, full-screen organizer review |
+| Phones on their side | Pass becomes a short strip above the form |
+| Tablets and open foldables | Two-column form, organizer records as cards |
+| Laptops, including short screens | Pass stays beside the form and shrinks to fit the height |
+| 2K and 4K screens | Text, buttons, pass and spacing grow together |
+
+- Sizes follow the visitor's own text-size setting. Fields use at least 16 px text, so iPhones do not zoom in on tap.
+- Buttons and links used for actions are at least 40 px tall. Notched screens have safe margins.
+- The hero, facts, timeline and pass share one centre line above 760 px.
+- Older browsers without `:has()` get ordinary radio buttons, and those without canvas `roundRect` get square corners in the artwork.
+
+### Design
+
+- The student pass is the centre of the design. Its artwork is drawn from the student's name, college and track, so it is personal to them.
+- One colour per track on the form and pass: marigold for AI, mint for software, coral for security, periwinkle for robotics. Dark indigo is used for text and actions.
+- Bricolage Grotesque for headings, Instrument Sans for text, Spline Sans Mono for references.
+- Phone layouts for every page. The organizer table becomes a card list.
+- Visible keyboard focus, labelled fields and reduced-motion support.
+
+### Student features
+
+- Live pass, inline field errors, code check on the sixth digit and a resend countdown that survives a reload.
+- Screenshot preview, drag and drop, and file type and size checks before upload.
+- Save QR image, plus Copy UPI ID and Open UPI app when a UPI ID is set.
+- Registration timeline, reference copy button, pass image download, answers to common questions and a 404 page.
+
+### Organizer features
+
+- Status filters with live counts, track filter, refresh button and a record timeline.
+- Screenshot beside the details, ready-made rejection reasons and automatic move to the next submission.
+- Confirmation emails include the date, time, venue and contact.
+
+### Server changes
+
+- New public `GET /api/summit/event` for name, date, time, venue, contact and fee. It starts no session.
+- The organizer list accepts an `interest` filter and returns a count per track. The review filter sorts oldest first.
+- Registration responses include the remaining resend time.
+- New optional settings: `PAYMENT_UPI_ID`, `EVENT_DATE`, `EVENT_TIME`, `EVENT_VENUE`, `EVENT_CONTACT`.
+- `SUMMIT_DEMO_DATA_DIR` moves demo data to another folder. The tests use it.
+- The React and Express migration preserves the existing SQLite database and stored screenshots.
+
+## Settings
+
+Copy [the template](.env.example) to `.env` on the server and keep it private.
+
+| Setting | Needed | Purpose |
+| --- | --- | --- |
+| `SUMMIT_PUBLIC_ORIGIN` | Production | Public HTTPS address |
+| `APP_SECRET` | Yes | Random secret, at least 32 characters |
+| `ADMIN_PASSWORD` | Yes | Organizer password, 12 to 256 characters |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | For SMTP | Email codes and confirmations with Nodemailer |
+| `RESEND_API_KEY`, `MAIL_FROM` | For Resend | Email codes and confirmations when `SMTP_HOST` is blank |
+| `PAYMENT_PAYEE`, `PAYMENT_QR_URL` | Optional | Override the bundled KGISL IIM QR and payee. Use an HTTPS or base64 image |
+| `PAYMENT_AMOUNT` | Optional | Fee in INR. Blank uses the poster fee of 150 |
+| `PAYMENT_UPI_ID` | Optional | Copyable UPI ID and Open UPI app button |
+| `EVENT_DATE`, `EVENT_TIME`, `EVENT_VENUE`, `EVENT_CONTACT` | Optional | Event page and confirmation email. Blank values use the poster details |
+| `SUMMIT_DATA_DIR` | Optional | Data folder, by default `.summit-data/production` |
+| `SUMMIT_TRUST_PROXY` | Optional | Set to `1` only behind a private proxy that overwrites `X-Real-IP` |
+| `SUMMIT_OTP_IP_LIMIT` | Optional | Email codes per IP per hour. Defaults to 60. Students on the same campus Wi-Fi may share an IP |
+
+## Deploy
+
+### College email verification
+
+Set `SMTP_USER` and `MAIL_FROM` to the approved event mailbox and use its provider's SMTP settings. For Google Workspace, use `smtp.gmail.com` on port `465` with a [Google App Password](https://support.google.com/accounts/answer/185833) if the college policy allows it. Store `SMTP_PASSWORD` in the production host's secret settings or private `.env`. The same mailbox sends registration confirmations.
+
+The host needs Node.js 24 or newer and outbound access to the configured SMTP port.
+
+1. Copy the project to the host and create its private `.env` using the settings above. Set `SUMMIT_PUBLIC_ORIGIN` to the public HTTPS URL.
+2. If moving existing registrations, stop the old app and copy its whole data directory, including `registrations.sqlite` and `payment-proofs/`. Point `SUMMIT_DATA_DIR` at the copy. Local real-email mode stores data in `.summit-data/local`.
+3. Install production dependencies and start the app:
+
+```bash
+npm ci --omit=dev
+npm start
+```
+
+`npm start` builds the React pages, validates that email and payment settings are present, and applies pending SQLite migrations before starting Express. The app listens on `127.0.0.1:3000` by default. Run one Node process with a persistent, writable data directory. Set the production organizer password privately on the host.
+
+### HTTPS reverse proxy
+
+Forward public HTTPS requests to `http://127.0.0.1:3000` and preserve the public `Host` header. If the proxy overwrites `X-Real-IP`, set `SUMMIT_TRUST_PROXY=1` so rate limits use the visitor IP. Use `/healthz` for a readiness probe.
+
+An Nginx location inside the HTTPS virtual host can be configured like this:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    client_max_body_size 6m;
+}
+```
+
+To back up, stop Node and copy the entire data directory. Then restart it with the host service manager.
+
+Open `/organizer/sign-in` on the same public domain used for registration.
+
+## Security
+
+- Codes are stored as keyed signatures. Requests, codes and sign-ins are rate limited.
+- The payment QR and UPI ID are sent after email verification. The mobile number is saved with the registration.
+- Screenshots are checked by file signature, kept in private storage and served only to organizers.
+- Every organizer request needs a signed, HTTP-only session cookie that lasts eight hours.
+- Writes from other sites are rejected. Private pages use `no-store` and `noindex`.
+- Keep `.env`, student data and test screenshots out of Git.
 
 ## Source map
 
 | Files | Responsibility |
 | --- | --- |
-| `views/landing.html`, `public/landing.css`, `public/landing.js` | Event overview, focus cards, and scroll-to-registration flow |
-| `views/`, `public/summit.css` | Student and organizer templates and responsive styles |
-| `public/summit-canvas.js`, `public/summit-motion.js`, `public/registration.js` | Shared canvas animation, schematic, form progression, and student API client |
-| `lib/summit-pages.mjs`, `lib/summit-admin.mjs` | Dashboard page authorization, organizer session, review, and export |
-| `lib/summit-api.mjs`, `lib/summit-providers.mjs`, `lib/summit-excel.mjs` | Registration workflow, provider adapters, and Excel generation |
-| `worker/index.ts`, `scripts/summit-local.mjs` | Hosted Worker and loopback server |
-| `.openai/hosting.json`, `drizzle/` | Sites project, D1 and private R2 bindings, and SQLite schema migration |
+| `frontend/pages/` | React components for the five pages |
+| `frontend/public/` | Browser scripts, styles, fonts, logos and demo QR |
+| `frontend/build.mjs` | Builds the React pages for Express |
+| `backend/server.mjs` | Express routes and application startup |
+| `backend/lib/` | OTP, registration, payment proof, organizer actions, email and Excel |
+| `backend/storage.mjs` | SQLite and private payment screenshot storage |
+| `backend/migrations/` | The existing SQL migrations |
+| `backend/assets/payment-qr.png` | Bundled payment QR |
+| `tests/` | Demo and production integration tests |
 
-Students can resume via their browser session for up to 30 days. The organizer checks screenshots against the payment account before approval. The organizer can request a replacement screenshot and retry a failed confirmation email.
+## Checks
 
-## Validation and release notes
+Run `npm run check` with development dependencies installed. It checks the source, builds the frontend, and runs the demo and production flows against temporary SQLite databases. The production test uses simulated email delivery and verifies secure cookies, organizer access, proof submission, replacement requests and approval.
 
-- Initial version added student registration, dual OTP, proof review, confirmation email, and paid and unpaid Excel export. The second version added registration step motion and a circuit animation.
-- The third release replaced the photo, styled student and organizer views, tied the schematic to the selected interest, and added server-side organizer page authorization.
-- The event landing adds the `/` to `/register` journey, optional focus preselection, shared canvas controls, and motion for the sections below the hero. Browser QA verified the desktop flow and interest prefill, and checked the narrow landing at high zoom. Automated tests verified both routes, selection, motion state, and the full demo registration and organizer flow.
-- Local QA covered guest and non-organizer rejection, organizer sign-in and sign-out, student save before verification, both demo OTPs, pay later, proof upload and replacement, confirmation, and paid and unpaid XLSX export.
-- Browser QA checked the desktop layout, the cybersecurity module highlight, the animation pause control, and the narrow form at high zoom. The progress labels were adjusted after observing an overlap.
-- Build the Worker with the Sites build helper from the project root. Package the exact committed source and build output and publish to the existing private Sites project. Keep the audience private until the event launch is authorized.
-- For future updates, record the scope, relevant source and configuration changes, completed checks, unresolved items, and verified deployment result in the README handoff. Keep credentials, student data, and test proof files out of Git.
+## Before launch
+
+- Confirm that the host approves the logos, names and phone numbers for public use on the site.
+- Review the field of interest list. It is carried over from the earlier version and is not on the posters.
+- Confirm the ₹150 fee and reconcile a payment made using the bundled KGISL IIM QR.
+- Configure the approved sender and check live email delivery.
+- Make one real payment and follow it through to confirmation.
+
+Known limits:
+
+- A student who changes browser, clears cookies, or starts another registration loses browser access to the earlier record. The organizer can still find it.
+- The same email or mobile can register more than once from different browsers.
+
+## Restore the previous design
+
+The earlier files are saved in `outputs/before-claude-redesign.tar`. Extract older archives in a separate folder because they use the earlier source layout.
+
+The version with the "Pick a track" cards is in `outputs/before-timeline.tar`. The one before the device changes is in `outputs/before-responsive.tar`. The last version named Genius Summit is in `outputs/before-agentic-ai.tar`. Extract them the same way.

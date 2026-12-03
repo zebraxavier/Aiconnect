@@ -11,6 +11,7 @@
 
 # Generated builds and framework state
 /dist/
+/frontend/build/
 /.next/
 /.vinext/
 /out/

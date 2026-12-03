@@ -1,28 +1,20 @@
-import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import js from '@eslint/js';
+import globals from 'globals';
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
-  globalIgnores([
-    "dist/**",
-    ".vinext/**",
-    ".wrangler/**",
-    ".sites-runtime/**",
-    "outputs/**",
-    "work/**",
-  ]),
+export default [
+  { ignores: ['frontend/build/**', 'outputs/**'] },
+  js.configs.recommended,
   {
-    files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],
-    rules: {
-      // These files are vendored verbatim from shadcn@4.17.0. Keep the
-      // registry source intact while applying the stricter rules to Site code.
-      "@typescript-eslint/no-unused-vars": "off",
-      "react-hooks/purity": "off",
-      "react-hooks/set-state-in-effect": "off",
-    },
+    files: ['backend/**/*.mjs', 'frontend/*.mjs', 'tests/**/*.mjs'],
+    languageOptions: { globals: globals.node },
   },
-]);
-
-export default eslintConfig;
+  {
+    files: ['frontend/public/**/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    files: ['frontend/pages/**/*.jsx'],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+    rules: { 'no-unused-vars': ['error', { varsIgnorePattern: '^React$' }] },
+  },
+];
