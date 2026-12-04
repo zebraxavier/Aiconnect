@@ -145,6 +145,9 @@ app.get('/', endpoint(request => page(request, pages.landing)));
 app.get('/register', endpoint(request => page(request, pages.registration)));
 app.get('/admin', endpoint(request => organizerPage(request, env, pages.organizer)));
 app.get('/organizer/sign-in', endpoint(request => organizerSignInPage(request, env, pages['organizer-sign-in'])));
+app.get('/demo-qr.png', demo
+  ? (incoming, outgoing) => outgoing.sendFile(fileURLToPath(new URL('./assets/demo-qr.png', import.meta.url)))
+  : endpoint(request => notFound(request, pages['not-found'])));
 app.use(express.static(publicDir, {
   index: false,
   redirect: false,

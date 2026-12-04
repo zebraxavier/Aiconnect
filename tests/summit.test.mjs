@@ -164,6 +164,7 @@ test('email verification saves the mobile number and unlocks payment by itself',
   const first = await (await visit('/api/summit/otp/email/verify', { body: { code: sent.demoCode } })).json();
   assert.equal(first.registration.emailVerified, true);
   assert.equal(first.settings.qr, '/demo-qr.png');
+  assert.equal((await visit(first.settings.qr)).headers.get('Content-Type'), 'image/png');
 
   const changedPhone = await (await visit('/api/summit/registration', { body: { ...record, phone: '9876500009' } })).json();
   assert.equal(changedPhone.registration.phone, '+919876500009');

@@ -107,6 +107,7 @@ test('production keeps data private and completes workshop registration and both
     assert.equal((await student('/admin')).status, 404);
     assert.equal((await student('/.env')).status, 404);
     assert.equal((await student('/payment-qr.png')).status, 404);
+    assert.equal((await student('/demo-qr.png')).status, 404);
     const empty = await student('/api/summit/registration');
     assert.match(empty.headers['set-cookie'][0], /; HttpOnly; SameSite=Lax; Secure/);
     assert.equal(JSON.parse(empty.text).settings.qr, undefined);
@@ -124,7 +125,7 @@ test('production keeps data private and completes workshop registration and both
     const verified = await post(student, '/api/summit/otp/email/verify', { code });
     assert.match(JSON.parse(verified.text).settings.qr, /^data:image\/png;base64,/);
 
-    const receipt = await readFile(join(root, 'frontend/public/demo-qr.png'));
+    const receipt = await readFile(join(root, 'backend/assets/demo-qr.png'));
     const upload = async () => {
       const form = new FormData();
       form.set('proof', new File([receipt], 'receipt.png', { type: 'image/png' }));
