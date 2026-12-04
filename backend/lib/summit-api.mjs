@@ -200,7 +200,7 @@ export async function handleSummit(request, env) {
     if (!env.DB || !env.BUCKET) throw new HttpError(503, 'Registration storage is temporarily unavailable.');
     if (request.method !== 'GET' && (request.headers.get('Sec-Fetch-Site') === 'cross-site' || (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin))) throw new HttpError(403, 'This request must come from the registration site.');
     if (path.startsWith('/admin/')) return await admin(request, env, path);
-    if (path === '/event' && request.method === 'GET') return json(eventDetails(env));
+    if (path === '/event' && request.method === 'GET') return json(eventDetails(env), 200, { 'Cache-Control': 'public, max-age=60' });
     const session = currentToken(request);
     const row = await findRegistration(env, session);
     const expected = request.headers.get('X-Summit-Registration');

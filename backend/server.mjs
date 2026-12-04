@@ -9,7 +9,7 @@ import express from 'express';
 import { defaultDemoOrganizerPassword, organizerEnabled, organizerPasswordMinLength } from './lib/summit-admin.mjs';
 import { handleSummit, settings } from './lib/summit-api.mjs';
 import { dailyReportSettings, startDailyReports } from './lib/summit-daily-reports.mjs';
-import { notFound, organizerPage, organizerSignInPage, page } from './lib/summit-pages.mjs';
+import { notFound, organizerPage, organizerSignInPage, publicPage } from './lib/summit-pages.mjs';
 import { emailReady } from './lib/summit-providers.mjs';
 import { openStorage } from './storage.mjs';
 
@@ -141,8 +141,8 @@ function endpoint(handler) {
 }
 
 app.all(/^\/api\/summit\//, endpoint(request => handleSummit(request, env)));
-app.get('/', endpoint(request => page(request, pages.landing)));
-app.get('/register', endpoint(request => page(request, pages.registration)));
+app.get('/', publicPage(pages.landing));
+app.get('/register', publicPage(pages.registration));
 app.get('/admin', endpoint(request => organizerPage(request, env, pages.organizer)));
 app.get('/organizer/sign-in', endpoint(request => organizerSignInPage(request, env, pages['organizer-sign-in'])));
 app.get('/demo-qr.png', demo

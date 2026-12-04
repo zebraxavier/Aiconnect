@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const domain = 'workshop.example.test';
@@ -103,12 +104,26 @@ test('production keeps data private and completes workshop registration and both
     const home = await student('/');
     assert.match(home.text, /AI Workshop/);
     assert.equal(home.headers['strict-transport-security'], 'max-age=31536000');
+    assert.equal(home.headers['cache-control'], 'public, max-age=60');
+    assert.equal(home.headers.vary, 'Accept-Encoding');
+    assert.equal(home.headers['set-cookie'], undefined);
+    const compressedHome = await student('/', { headers: { 'Accept-Encoding': 'br, gzip' } });
+    assert.equal(compressedHome.headers['content-encoding'], 'br');
+    assert.deepEqual(brotliDecompressSync(compressedHome.bytes), home.bytes);
+    const unchanged = await student('/', { headers: { 'If-None-Match': home.headers.etag, 'Accept-Encoding': 'br' } });
+    assert.equal(unchanged.status, 304);
+    assert.equal(unchanged.bytes.length, 0);
+    const compressedRegistration = await student('/register', { headers: { 'Accept-Encoding': 'gzip' } });
+    assert.equal(compressedRegistration.headers['content-encoding'], 'gzip');
+    assert.match(gunzipSync(compressedRegistration.bytes).toString(), /Your details/);
     assert.equal((await student('/register', { method: 'HEAD' })).bytes.length, 0);
     assert.equal((await student('/admin')).status, 404);
+    assert.match((await student('/organizer/sign-in')).headers['cache-control'], /private, no-store/);
     assert.equal((await student('/.env')).status, 404);
     assert.equal((await student('/payment-qr.png')).status, 404);
     assert.equal((await student('/demo-qr.png')).status, 404);
     const empty = await student('/api/summit/registration');
+    assert.equal(empty.headers['cache-control'], 'no-store');
     assert.match(empty.headers['set-cookie'][0], /; HttpOnly; SameSite=Lax; Secure/);
     assert.equal(JSON.parse(empty.text).settings.qr, undefined);
 
