@@ -22,6 +22,20 @@
       "when": 1796302894533,
       "tag": "0002_registration_proofs",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796384932080,
+      "tag": "0003_registration_email_uniqueness",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796386894316,
+      "tag": "0004_daily_reports",
+      "breakpoints": true
     }
   ]
 }

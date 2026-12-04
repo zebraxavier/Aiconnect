@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
+import { defaultDemoOrganizerPassword, organizerEnabled, organizerPasswordMinLength } from './lib/summit-admin.mjs';
 import { handleSummit, settings } from './lib/summit-api.mjs';
+import { dailyReportSettings, startDailyReports } from './lib/summit-daily-reports.mjs';
 import { notFound, organizerPage, organizerSignInPage, page } from './lib/summit-pages.mjs';
 import { emailReady } from './lib/summit-providers.mjs';
 import { openStorage } from './storage.mjs';
@@ -42,8 +44,9 @@ function productionOrigin() {
     throw new Error('Set SUMMIT_PUBLIC_ORIGIN to the public HTTPS origin, such as https://registration.example.com.');
   }
   if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) throw new Error('APP_SECRET must be at least 32 characters in production.');
-  const password = process.env.ADMIN_PASSWORD || '';
-  if (password.length < 12 || password.length > 256 || password === 'summit-demo-2026') throw new Error('Set a unique ADMIN_PASSWORD of 12 to 256 characters in production.');
+  if (!organizerEnabled(process.env) || process.env.ADMIN_PASSWORD === defaultDemoOrganizerPassword) {
+    throw new Error(`Set a unique ADMIN_PASSWORD of ${organizerPasswordMinLength} to 256 characters in production.`);
+  }
   return url;
 }
 
@@ -60,6 +63,8 @@ const env = {
   ...process.env, SMTP_SEND: smtpSend, OTP_IP_LIMIT: otpIpLimit,
   BUNDLED_PAYMENT_QR: paymentQr && `data:image/png;base64,${paymentQr}`,
 };
+const dailyReports = demo ? null : dailyReportSettings(env);
+if (dailyReports && !emailReady(env)) throw new Error('Configure an email provider before enabling daily workshop reports.');
 if (production) {
   if (!emailReady(env)) throw new Error('Configure SMTP or Resend email delivery before starting production.');
   if (!settings(env).qr) throw new Error('Configure a valid payment amount and QR before starting production.');
@@ -70,7 +75,7 @@ if (demo) {
   const outbox = resolve(data, 'outbox');
   await mkdir(outbox, { recursive: true });
   Object.assign(env, {
-    DEMO_MODE: '1', ADMIN_PASSWORD: 'summit-demo-2026',
+    DEMO_MODE: '1', ADMIN_PASSWORD: process.env.SUMMIT_DEMO_ADMIN_PASSWORD || defaultDemoOrganizerPassword,
     APP_SECRET: `local-demo-only-${crypto.randomUUID()}`,
     async DEMO_OUTBOX(message) {
       // Keep only the most recent screenshot request per demo registration.
@@ -80,6 +85,7 @@ if (demo) {
         .catch(error => { if (error.code !== 'EEXIST') throw error; });
     },
   });
+  if (!organizerEnabled(env)) throw new Error(`SUMMIT_DEMO_ADMIN_PASSWORD must be ${organizerPasswordMinLength} to 256 characters.`);
 }
 
 const pageNames = ['landing', 'registration', 'organizer', 'organizer-sign-in', 'not-found'];
@@ -155,12 +161,21 @@ app.use((error, incoming, outgoing, next) => {
 });
 
 const server = createServer({ requestTimeout: 60_000, headersTimeout: 15_000 }, app);
+let stopReports = async () => {};
 server.listen(port, host, () => {
   console.log(`Exploring Agentic AI ${production ? 'production' : demo ? 'demo' : 'local'} listening on ${host}:${server.address().port}`);
+  if (dailyReports) {
+    stopReports = startDailyReports(env, dailyReports);
+    console.log(`Daily workshop reports scheduled for ${dailyReports.time} IST.`);
+  }
 });
 
 function stop() {
-  server.close(() => sqlite.close());
+  const reportsStopped = stopReports();
+  server.close(async () => {
+    await reportsStopped;
+    sqlite.close();
+  });
 }
 
 process.once('SIGINT', stop);

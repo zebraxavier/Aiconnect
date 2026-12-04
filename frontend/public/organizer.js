@@ -17,6 +17,7 @@ let currentPage = 1;
 let currentStatus = '';
 let timer;
 let sequence = 0;
+let leaving = false;
 
 function element(tag, value = '', className = '') {
   const node = document.createElement(tag);
@@ -48,8 +49,8 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   return data;
 }
 
-function listQuery(status = currentStatus, page = currentPage) {
-  return new URLSearchParams({ q: $('#search').value, status, interest: $('#interest').value, page: String(page) });
+function listQuery() {
+  return new URLSearchParams({ q: $('#search').value, status: currentStatus, interest: $('#interest').value, page: String(currentPage) });
 }
 
 function notice(message = '', type = '', target = $('#admin-notice')) {
@@ -58,12 +59,19 @@ function notice(message = '', type = '', target = $('#admin-notice')) {
   target.hidden = !message;
 }
 
-function endSession() {
+function hideDashboard() {
+  sequence++;
+  clearTimeout(timer);
   if (deleteDialog.open) deleteDialog.close();
   if (review.open) review.close();
   dashboard.hidden = true;
   $('#records').replaceChildren();
   $('#review-content').replaceChildren();
+}
+
+function endSession() {
+  leaving = true;
+  hideDashboard();
   location.replace('/organizer/sign-in');
 }
 
@@ -105,7 +113,7 @@ function renderTabs(counts) {
 function renderInterests(counts) {
   const select = $('#interest');
   const selected = select.value;
-  select.replaceChildren(new Option('All tracks', ''), ...Object.keys(tracks).map(name => new Option(`${name} (${counts[name] || 0})`, name)));
+  select.replaceChildren(new Option('All fields', ''), ...Object.keys(tracks).map(name => new Option(`${name} (${counts[name] || 0})`, name)));
   select.value = selected;
 }
 
@@ -132,6 +140,7 @@ function renderRecords(records) {
     track.append(dot, document.createTextNode(row.interest));
     const payment = element('td');
     payment.append(element('span', statusNames[row.status], `status-chip ${row.status}`));
+    if (row.status === 'unpaid' && row.deferred) payment.append(element('small', 'Pay later selected'));
     if (row.status === 'review') payment.append(element('small', `Submitted ${when(row.submitted_at)}`));
     if (reviewMailLabels[row.status]) payment.append(element('small', `${reviewMailLabels[row.status]}: ${mailNames[row.mail_state]}`, row.mail_state === 'failed' ? 'mail-failed' : ''));
     const management = element('td');
@@ -144,8 +153,11 @@ function renderRecords(records) {
 }
 
 async function load() {
+  clearTimeout(timer);
   const version = ++sequence;
-  const data = await api(`list?${listQuery()}`);
+  const data = await api(`list?${listQuery()}`).catch(error => {
+    if (version === sequence) throw error;
+  });
   if (version !== sequence) return;
   const pages = Math.max(1, Math.ceil(data.total / 25));
   if (currentPage > pages) {
@@ -158,6 +170,8 @@ async function load() {
   $('#page-label').textContent = `${data.total} ${data.total === 1 ? 'registration' : 'registrations'}, page ${currentPage} of ${pages}`;
   $('#previous').disabled = currentPage <= 1;
   $('#next').disabled = currentPage >= pages;
+  dashboard.hidden = false;
+  return data;
 }
 
 function recordTimeline(row) {
@@ -183,11 +197,18 @@ function proofPanel(row) {
   const image = element('img', '', 'proof-image');
   image.alt = `Payment screenshot from ${row.name}`;
   image.src = `/api/summit/admin/${row.id}/proof`;
-  const link = element('a', 'Open full screenshot', 'secondary');
+  const link = element('a', 'Open full-size screenshot', 'secondary');
   link.href = image.src;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  panel.append(image, link);
+  const unavailable = element('p', 'The payment screenshot is unavailable.', 'muted');
+  unavailable.hidden = true;
+  image.addEventListener('error', () => {
+    image.hidden = true;
+    link.hidden = true;
+    unavailable.hidden = false;
+  });
+  panel.append(image, link, unavailable);
   return panel;
 }
 
@@ -207,9 +228,9 @@ function reviewControls(row) {
   for (const reason of reasons) chips.append(actionButton(reason, '', () => { note.value = reason; note.focus(); }));
   actions.append(
     element('p', 'Confirm the UTR, amount and payment date against the credit in the college bank account.', 'muted'),
-    actionButton('Verify payment and send confirmation email', 'primary', () => reviewAction(row.id, 'approve')),
+    actionButton('Verify payment and send confirmation email', 'primary', () => reviewAction(row.id, 'approve', undefined, row.submitted_at)),
     label, chips,
-    actionButton('Request new screenshot and send email', 'secondary danger', () => reviewAction(row.id, 'request_update', note.value)),
+    actionButton('Request new screenshot and send email', 'secondary danger', () => reviewAction(row.id, 'request_update', note.value, row.submitted_at)),
   );
   return actions;
 }
@@ -232,10 +253,11 @@ function openRecord(row) {
   const information = element('div');
   const details = element('dl', '', 'record-details');
   const values = [
-    ['Payment', statusNames[row.status]], ['Expected amount', row.payment_fee], ['UPI transaction reference (UTR)', row.payment_reference || (row.proof_type ? 'Unavailable' : '')],
-    ['Reference', row.id], ['College', row.college], ['Degree', row.degree], ['Track', row.interest], ['Address', row.address],
+    ['Payment', statusNames[row.status]], ['Payment verified', row.status === 'confirmed' ? 'Yes' : 'No'], ['Pay later', row.status === 'unpaid' ? (row.deferred ? 'Yes' : 'No') : ''],
+    ['Expected amount', row.payment_fee], ['UPI transaction reference (UTR)', row.payment_reference || (row.proof_type ? 'Unavailable' : '')],
+    ['Reference', row.id], ['College', row.college], ['Degree', row.degree], ['Field of interest', row.interest], ['Address', row.address],
     ['Email', `${row.email} (${row.email_verified ? 'verified' : 'verification pending'})`], ['Mobile', row.phone],
-    ['Review note', row.review_note], [reviewMailLabels[row.status], reviewMailLabels[row.status] ? mailNames[row.mail_state] : ''],
+    ['Review note', row.review_note], [reviewMailLabels[row.status], reviewMailLabels[row.status] ? mailNames[row.mail_state] : ''], ['Last updated', when(row.updated_at)],
   ];
   for (const [label, value] of values) if (value) details.append(element('dt', label), element('dd', value));
   information.append(recordTimeline(row), details);
@@ -270,33 +292,41 @@ async function deleteRecord(id) {
 }
 
 function outcome(operation, registration) {
-  if (operation === 'request_update' || registration.status === 'needs_update') {
+  if (registration.status === 'review') return ['The student submitted a new screenshot.', 'success'];
+  if (registration.status === 'needs_update') {
     if (registration.mail_state === 'sent') return ['Screenshot request email sent.', 'success'];
     if (registration.mail_state === 'sending') return ['The screenshot request email is being sent.', ''];
-    return ['Screenshot requested. Email delivery failed. Retry from this registration.', 'error'];
+    if (registration.mail_state === 'failed') return ['Screenshot requested. Email delivery failed. Retry from this registration.', 'error'];
+    return ['Screenshot requested. The email is pending.', ''];
   }
   if (registration.mail_state === 'sent') return [operation === 'approve' ? 'Payment approved and confirmation email sent.' : 'Confirmation email sent.', 'success'];
   if (registration.mail_state === 'sending') return ['The confirmation email is being sent.', ''];
-  return ['Payment is approved, but the email failed. Open this registration to retry it.', 'error'];
+  if (registration.mail_state === 'failed') return ['Payment is approved, but the email failed. Open this registration to retry it.', 'error'];
+  return ['Payment is approved. The confirmation email is pending.', ''];
 }
 
-async function reviewAction(id, operation, note) {
+async function reviewAction(id, operation, note, submittedAt) {
   const feedback = $('#review-content .notice');
   feedback.hidden = true;
   const buttons = Array.from($('#review-content').querySelectorAll('button'));
   for (const control of buttons) control.disabled = true;
   try {
-    const { registration } = await api(`${id}/review`, { action: operation, note });
+    const { registration } = await api(`${id}/review`, { action: operation, note, submittedAt });
     const message = outcome(operation, registration);
-    await load();
+    if (currentStatus === 'review' && message[1] !== 'error') currentPage = 1;
+    const refreshed = await load().catch(() => {
+      notice('The review was saved. Refresh the list to see the update.', 'error');
+      return null;
+    });
+    if (leaving) return;
     if (message[1] === 'error') {
       openRecord(registration);
       notice(...message, $('#review-content .notice'));
       return;
     }
     // Inside the review queue, move straight to the oldest remaining submission.
-    const next = currentStatus === 'review' ? (await api(`list?${listQuery('review', 1)}`)).registrations[0] : null;
-    notice(...message);
+    const next = currentStatus === 'review' && refreshed?.registrations[0];
+    if (refreshed) notice(...message);
     if (next) {
       openRecord(next);
       notice(`${message[0]} Showing the next submission.`, message[1], $('#review-content .notice'));
@@ -310,12 +340,6 @@ async function reviewAction(id, operation, note) {
   }
 }
 
-async function start() {
-  await api('session');
-  dashboard.hidden = false;
-  await load();
-}
-
 $('#logout').addEventListener('click', event => action(event.currentTarget, async () => {
   await api('session', undefined, 'DELETE');
   endSession();
@@ -323,10 +347,13 @@ $('#logout').addEventListener('click', event => action(event.currentTarget, asyn
 $('#refresh').addEventListener('click', event => action(event.currentTarget, load));
 $('#search').addEventListener('input', () => {
   clearTimeout(timer);
+  sequence++;
   currentPage = 1;
   timer = setTimeout(() => action(null, load), 180);
 });
 $('#interest').addEventListener('change', () => { currentPage = 1; action(null, load); });
 $('#previous').addEventListener('click', () => { currentPage--; action(null, load); });
 $('#next').addEventListener('click', () => { currentPage++; action(null, load); });
-action(null, start);
+window.addEventListener('pagehide', event => { if (event.persisted) hideDashboard(); });
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+action(null, load);

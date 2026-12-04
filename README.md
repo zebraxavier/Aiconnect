@@ -31,7 +31,7 @@ npm.cmd run demo
 | Student registration | http://127.0.0.1:3000/register |
 | Organizer sign-in | http://127.0.0.1:3000/organizer/sign-in |
 
-The demo organizer password is `summit-demo-2026`. Verification codes appear on screen, and the demo QR cannot take money. Use any PNG, JPG or WebP as a sample screenshot. Confirmation emails are written to `.summit-data/demo/outbox/`.
+The default demo organizer password is `summit-demo-2026`. Set `SUMMIT_DEMO_ADMIN_PASSWORD` privately to override it. Verification codes appear on screen, and the demo QR cannot take money. Use any PNG, JPG or WebP as a sample screenshot. Confirmation emails are written to `.summit-data/demo/outbox/`.
 
 ## How it works
 
@@ -42,7 +42,7 @@ The demo organizer password is `summit-demo-2026`. Verification codes appear on 
 3. **Payment.** Scan the KGISL IIM QR and enter the registration fee in your UPI app. Upload the successful payment screenshot and enter its UTR, or choose Pay later.
 4. **Your pass.** The last stop shows the status, the organizer's note if a new screenshot is needed, and a downloadable pass image after confirmation.
 
-The current student can return on the same browser for up to 30 days. On a shared device, use **Start another registration** to clear the form and let the next student verify their own email. The previous record stays in the organizer dashboard.
+The current student can return on the same browser for up to 30 days. On a shared device, use **Start another registration** to open a blank form for the next student. Using a different email from the verified student’s edit form also creates a separate record. Each email address can be used for only one registration. Earlier records stay in the organizer dashboard, and shared networks are subject to the hourly OTP limits below.
 
 ### Organizer
 
@@ -50,8 +50,17 @@ The current student can return on the same browser for up to 30 days. On a share
 2. Filter by payment status or track, or search by name, college, email, mobile or reference.
 3. Open **Awaiting review**. The oldest submission comes first, with the screenshot beside the details.
 4. Approve the payment, or request a new screenshot with a ready-made or custom reason. The screenshot request and its reason are emailed to the student.
-5. A failed send leaves a retry button in the registration details. The **New proof requested** filter shows screenshot requests and their email status. The dashboard also offers an Excel export.
+5. A failed send leaves a retry button in the registration details. The **New proof requested** filter shows screenshot requests and their email status. **Download Excel** exports one row per email with student details, email verification, payment status, the embedded screenshot, UTR, the time proof was submitted in IST, approval status and approval email status. For historical registrations that share an email, the export prioritizes confirmed payment, then awaiting review, then a request for new proof, then unpaid. Within the same payment status, it prefers verified email and then the latest update.
 6. To erase a registration, open its details, click **Delete registration**, and confirm. This removes the record and its stored payment screenshot.
+
+### Daily reports by email
+
+Set `SUMMIT_DAILY_REPORT_RECIPIENTS` in the private server configuration to three distinct, comma-separated addresses. With the default `SUMMIT_DAILY_REPORT_TIME=09:00`, each recipient gets one email every morning at 9:00 IST with two Excel attachments.
+
+- **Payment proofs** has only person name, mobile number, embedded payment screenshot and UTR number for proof submissions from the previous 9:00 AM up to the current 9:00 AM. A UTR already included in a daily report is skipped, including when the screenshot is resubmitted with the same UTR.
+- **Registration report** contains a Student details tab with filters for college and department, and separate College counts and Department counts tabs. It includes registrations saved by the report cutoff, including unpaid or email-unverified records. Historical rows without a department appear under **Department not recorded**.
+
+Run one server process with a persistent SQLite directory. The server must be running at 9:00 IST for on-time delivery. After a restart, scheduled reports and failed deliveries can catch up using the data still available at the time of preparation. Once prepared, the attachments stay the same across delivery retries. Daily delivery is disabled in demo mode.
 
 Students must enter the 12-digit UPI reference (UTR/RRN) shown on their receipt. The app blocks a reference or an exact screenshot already submitted for a different registration. Compare the amount, date and UTR with the credit in the college bank account before clicking **Verify payment and send confirmation email**.
 
@@ -65,7 +74,7 @@ Added on 30 November 2026 from the two official posters. The design theme was ke
 | 10:05 to 10:10 AM | Welcome Address |
 | 10:10 to 10:55 AM | Session 1: Introduction to KGiSL IIM. Dr. S. Saranya, HoD |
 | 10:55 AM to 12:15 PM | Session 2: Introduction to Agentic AI and Intelligent Agents. Dr. P. Krishnapriya, Director |
-| 12:15 to 1:00 PM | Session 3: AI in Action: From Intelligent Agents to Personal Assistants. Mr. T. R. Kishore Kumar, KGiSL-IIM Alumni, Software Engineer, Bosch Global Software Technologies, Coimbatore |
+| 12:15 to 1:00 PM | Session 3: AI in Action: From Intelligent Agents to Personal Assistants. Mr. T. R. Kishore Kumar, KGiSL-IIM alumnus, Software Engineer, Bosch Global Software Technologies, Coimbatore |
 | 1:00 to 2:00 PM | Lunch |
 | 2:00 to 3:30 PM | Session 4: Real-World Applications of Agentic AI. Mr. E. Xavier Leonard, II MCA |
 | 3:30 to 4:00 PM | SOI Campus Visit |
@@ -119,8 +128,8 @@ Completed on 30 November 2026 in two rounds. Round one replaced the design. Roun
 ### Design
 
 - The student pass is the centre of the design. Its artwork is drawn from the student's name, college and track, so it is personal to them.
-- One colour per track on the form and pass: marigold for AI, mint for software, coral for security, periwinkle for robotics. Dark indigo is used for text and actions.
-- Bricolage Grotesque for headings, Instrument Sans for text, Spline Sans Mono for references.
+- The event poster's navy, violet and lavender palette carries through the landing page, registration, pass and organizer pages. Track accents use related shades of violet and blue.
+- Barlow Condensed for the poster-style headline, Bricolage Grotesque for other headings, Instrument Sans for body text and Spline Sans Mono for references.
 - Phone layouts for every page. The organizer table becomes a card list.
 - Visible keyboard focus, labelled fields and reduced-motion support.
 
@@ -150,11 +159,14 @@ Completed on 30 November 2026 in two rounds. Round one replaced the design. Roun
 
 Copy [the template](.env.example) to `.env` on the server and keep it private.
 
+`.env.asc` is an encrypted snapshot for Git. The app loads the local `.env`. To recover the snapshot, run `gpg --output .env.recovered --decrypt .env.asc` and use the passphrase from separate secure storage. On the Windows machine that created the snapshot, the passphrase is protected by the Windows user account in `%LOCALAPPDATA%\GeniusSummit\env-passphrase.dpapi`.
+
 | Setting | Needed | Purpose |
 | --- | --- | --- |
 | `SUMMIT_PUBLIC_ORIGIN` | Production | Public HTTPS address |
 | `APP_SECRET` | Yes | Random secret, at least 32 characters |
-| `ADMIN_PASSWORD` | Yes | Organizer password, 12 to 256 characters |
+| `ADMIN_PASSWORD` | Yes | Organizer password for local and production, 10 to 256 characters |
+| `SUMMIT_DEMO_ADMIN_PASSWORD` | Optional | Demo organizer password, 10 to 256 characters |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | For SMTP | Email codes and confirmations with Nodemailer |
 | `RESEND_API_KEY`, `MAIL_FROM` | For Resend | Email codes and confirmations when `SMTP_HOST` is blank |
 | `PAYMENT_PAYEE`, `PAYMENT_QR_URL` | Optional | Override the bundled KGISL IIM QR and payee. Use an HTTPS or base64 image |
@@ -163,7 +175,7 @@ Copy [the template](.env.example) to `.env` on the server and keep it private.
 | `EVENT_DATE`, `EVENT_TIME`, `EVENT_VENUE`, `EVENT_CONTACT` | Optional | Event page and confirmation email. Blank values use the poster details |
 | `SUMMIT_DATA_DIR` | Optional | Data folder, by default `.summit-data/production` |
 | `SUMMIT_TRUST_PROXY` | Optional | Set to `1` only behind a private proxy that overwrites `X-Real-IP` |
-| `SUMMIT_OTP_IP_LIMIT` | Optional | Email codes per IP per hour. Defaults to 60. Students on the same campus Wi-Fi may share an IP |
+| `SUMMIT_OTP_IP_LIMIT` | Optional | Email codes per IP per hour, from 1 to 500. Defaults to 60. Students on the same campus Wi-Fi may share an IP. The new draft limit per IP is twice that value or 50, whichever is higher |
 
 ## Deploy
 
@@ -241,7 +253,7 @@ Run `npm run check` with development dependencies installed. It checks the sourc
 Known limits:
 
 - A student who changes browser, clears cookies, or starts another registration loses browser access to the earlier record. The organizer can still find it.
-- The same email or mobile can register more than once from different browsers.
+- Different email addresses can share the same mobile number.
 
 ## Restore the previous design
 

@@ -30,20 +30,23 @@ export function emailReady(env) {
   return typeof env.SMTP_SEND === 'function' || Boolean(!env.SMTP_HOST?.trim() && env.RESEND_API_KEY?.trim() && env.MAIL_FROM?.trim());
 }
 
-export async function sendEmail(env, { to, subject, text, idempotencyKey }) {
+export async function sendEmail(env, { to, subject, text, idempotencyKey, attachments }) {
   if (env.DEMO_MODE === '1' && typeof env.DEMO_OUTBOX === 'function') {
-    await env.DEMO_OUTBOX({ to, subject, text, idempotencyKey });
+    await env.DEMO_OUTBOX({ to, subject, text, idempotencyKey, attachments });
     return;
   }
   if (typeof env.SMTP_SEND === 'function') {
-    await env.SMTP_SEND({ to, subject, text });
+    await env.SMTP_SEND({ to, subject, text, attachments, idempotencyKey });
     return;
   }
   if (!emailReady(env)) throw new Error('Email delivery is not configured.');
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text }),
+    body: JSON.stringify({
+      from: env.MAIL_FROM, to: [to], subject, text,
+      attachments: attachments?.map(({ filename, content }) => ({ filename, content: Buffer.from(content).toString('base64') })),
+    }),
     signal: AbortSignal.timeout(12_000),
   });
   if (!response.ok) throw new Error('Email provider did not accept the message.');

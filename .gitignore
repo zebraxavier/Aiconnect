@@ -47,3 +47,4 @@ yarn-error.log*
 /.summit-data/
 /.npm-cache/
 !/.env.example
+!/.env.asc

@@ -2,16 +2,18 @@ import { eventInfo } from './summit-event.mjs';
 import { HttpError, client, consumeLimit, cookie, cookieValue, json, readJson, statement } from './summit-http.mjs';
 import { digest, equal, sendEmail, signature } from './summit-providers.mjs';
 import { makeWorkbook } from './summit-excel.mjs';
-import { indexExistingProofs } from './summit-payment.mjs';
+import { indexExistingProofs, removeStoredFiles } from './summit-payment.mjs';
 
 const adminCookie = 'summit_admin';
 const duration = 8 * 60 * 60;
+export const defaultDemoOrganizerPassword = 'summit-demo-2026';
+export const organizerPasswordMinLength = 10;
 const interests = new Set(['AI & Data Science', 'Software Development', 'Cybersecurity', 'Robotics & Engineering', 'Design & Product', 'Entrepreneurship', 'Other']);
 const statuses = new Set(['unpaid', 'review', 'needs_update', 'confirmed']);
-const columns = 'id, name, college, degree, interest, address, email, phone, email_verified, status, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at';
+const columns = 'id, name, college, degree, interest, address, email, phone, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
 
 export function organizerEnabled(env) {
-  return env.ADMIN_PASSWORD?.length >= 12 && env.ADMIN_PASSWORD.length <= 256 && env.APP_SECRET?.length >= 32;
+  return env.ADMIN_PASSWORD?.length >= organizerPasswordMinLength && env.ADMIN_PASSWORD.length <= 256 && env.APP_SECRET?.length >= 32;
 }
 
 export async function organizerAccess(request, env) {
@@ -30,18 +32,6 @@ async function signIn(request, env) {
   const session = `${Date.now() + duration * 1000}.${crypto.randomUUID()}`;
   const signed = await signature(env.APP_SECRET, `admin:${session}:${await digest(env.ADMIN_PASSWORD)}`);
   return json({ authenticated: true }, 200, { 'Set-Cookie': cookie(request, adminCookie, `${session}.${signed}`, duration) });
-}
-
-async function removeStoredFiles(env, id) {
-  const pending = id
-    ? statement(env, 'SELECT file_key FROM pending_registration_file_deletions WHERE registration_id=?', id)
-    : statement(env, 'SELECT file_key FROM pending_registration_file_deletions LIMIT 10');
-  const { results } = await pending.all();
-  const removed = await Promise.allSettled(results.map(async ({ file_key }) => {
-    await env.BUCKET.delete(file_key);
-    await statement(env, 'DELETE FROM pending_registration_file_deletions WHERE file_key=?', file_key).run();
-  }));
-  return removed.some(result => result.status === 'rejected');
 }
 
 async function deleteRegistration(env, id) {
@@ -104,7 +94,7 @@ function reviewEmail(env, row, requestUrl) {
     return {
       to: row.email,
       subject: 'Please upload a new payment screenshot for Exploring Agentic AI',
-      text: `Hi ${row.name},\n\nAn organizer requested a new payment screenshot for your Exploring Agentic AI registration.\n\nReason: ${row.review_note}\nRegistration reference: ${row.id}\n\nReturn to the registration page on the browser you used to register. Select "Upload new screenshot" and submit the payment screenshot and its UTR.${returnLink}\n\nQuestions: ${event.contact}\nDepartment of Computer Science (MCA), KGiSL-IIM`,
+      text: `Hi ${row.name},\n\nAn organizer requested a new payment screenshot for your Exploring Agentic AI registration.\n\nReason: ${row.review_note}\nRegistration reference: ${row.id}\n\nOpen the registration page in the same browser you used to register. Select "Upload new screenshot" and submit a screenshot of your payment receipt with its UTR.${returnLink}\n\nQuestions: ${event.contact}\nDepartment of Computer Science (MCA), KGiSL-IIM`,
       idempotencyKey: `summit-proof-update-${row.id}-${row.submitted_at}`,
     };
   }
@@ -139,20 +129,27 @@ async function deliverReviewEmail(env, row, requestUrl) {
 }
 
 async function review(request, env, id) {
-  const { action, note } = await readJson(request);
+  const { action, note, submittedAt } = await readJson(request);
   const now = Date.now();
+  const changingReview = action === 'approve' || action === 'request_update';
+  const target = changingReview && await statement(env, "SELECT proof_key, submitted_at, payment_reference FROM registrations WHERE id=? AND status='review'", id).first();
+  if (changingReview && (!target || (submittedAt !== undefined && submittedAt !== target.submitted_at))) {
+    throw new HttpError(409, 'This submission changed. Refresh the list and open the current proof.');
+  }
   if (action === 'request_update') {
     const message = typeof note === 'string' ? note.trim() : '';
     if (!message || message.length > 500) throw new HttpError(400, 'Enter a message of up to 500 characters.');
-    const result = await statement(env, "UPDATE registrations SET status='needs_update', review_note=?, mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, updated_at=? WHERE id=? AND status='review'", message, now, id).run();
+    const result = await statement(env, "UPDATE registrations SET status='needs_update', review_note=?, mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, updated_at=? WHERE id=? AND status='review' AND proof_key IS ? AND submitted_at IS ?", message, now, id, target.proof_key, target.submitted_at).run();
     if (!result.meta.changes) throw new HttpError(409, 'This payment is no longer awaiting review.');
   } else if (action === 'approve') {
+    if (!/^\d{12}$/.test(target.payment_reference || '')) throw new HttpError(409, 'A valid UTR is required. Request a new screenshot and UTR before approving.');
+    if (!target.proof_key || !await env.BUCKET.has(target.proof_key)) throw new HttpError(409, 'The screenshot is unavailable. Request a new screenshot before approving.');
     await indexExistingProofs(env);
     const usedReference = `EXISTS (SELECT 1 FROM registrations AS confirmed WHERE confirmed.status='confirmed' AND confirmed.payment_reference=registrations.payment_reference)`;
     const usedProof = `EXISTS (SELECT 1 FROM registration_proofs AS proof JOIN registration_proofs AS other ON other.fingerprint=proof.fingerprint JOIN registrations AS confirmed ON confirmed.id=other.registration_id WHERE proof.proof_key=registrations.proof_key AND confirmed.status='confirmed')`;
-    const result = await statement(env, `UPDATE registrations SET status='confirmed', mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, review_note=NULL, approved_at=?, updated_at=? WHERE id=? AND status='review' AND email_verified=1 AND proof_key IN (SELECT proof_key FROM registration_proofs) AND NOT ${usedReference} AND NOT ${usedProof}`, now, now, id).run();
+    const result = await statement(env, `UPDATE registrations SET status='confirmed', mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, review_note=NULL, approved_at=?, updated_at=? WHERE id=? AND status='review' AND email_verified=1 AND proof_key=? AND submitted_at IS ? AND proof_key IN (SELECT proof_key FROM registration_proofs) AND NOT ${usedReference} AND NOT ${usedProof}`, now, now, id, target.proof_key, target.submitted_at).run();
     if (!result.meta.changes) {
-      const checks = await statement(env, `SELECT ${usedReference} AS used_utr, ${usedProof} AS used_proof, proof_key IN (SELECT proof_key FROM registration_proofs) AS stored_proof FROM registrations WHERE id=? AND status='review'`, id).first();
+      const checks = await statement(env, `SELECT ${usedReference} AS used_utr, ${usedProof} AS used_proof, proof_key IN (SELECT proof_key FROM registration_proofs) AS stored_proof FROM registrations WHERE id=? AND status='review' AND proof_key=? AND submitted_at IS ?`, id, target.proof_key, target.submitted_at).first();
       if (checks?.used_utr) throw new HttpError(409, 'This UTR is already confirmed for another registration. Check the payment and request updated proof.');
       if (checks?.used_proof) throw new HttpError(409, 'This screenshot is already confirmed for another registration. Check the payment and request updated proof.');
       if (checks && !checks.stored_proof) throw new HttpError(409, 'The screenshot is unavailable. Request a new screenshot before approving.');
@@ -179,8 +176,23 @@ export async function admin(request, env, path) {
   if (path === '/admin/session' && method === 'DELETE') return json({ authenticated: false }, 200, { 'Set-Cookie': cookie(request, adminCookie, '', 0) });
   if (path === '/admin/list' && method === 'GET') return list(request, env);
   if (path === '/admin/export' && method === 'GET') {
-    const { results } = await statement(env, `SELECT ${columns} FROM registrations ORDER BY created_at DESC, id DESC`).all();
-    return new Response(makeWorkbook(results), { headers: { 'Content-Disposition': 'attachment; filename="agentic-ai-registrations.xlsx"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    const exportColumns = 'id, name, address, college, degree, phone, email, interest, email_verified, status, proof_key, proof_type, payment_reference, submitted_at, mail_state';
+    const { results } = await statement(env, `
+      WITH ranked AS (
+        SELECT ${exportColumns}, created_at,
+          row_number() OVER (
+            PARTITION BY email_key
+            ORDER BY CASE status WHEN 'confirmed' THEN 3 WHEN 'review' THEN 2 WHEN 'needs_update' THEN 1 ELSE 0 END DESC,
+              email_verified DESC, updated_at DESC, created_at DESC, id DESC
+          ) AS email_rank
+        FROM (
+          SELECT *, coalesce(nullif(lower(trim(email)), ''), id) AS email_key FROM registrations
+        )
+      )
+      SELECT ${exportColumns} FROM ranked WHERE email_rank = 1 ORDER BY created_at DESC, id DESC
+    `).all();
+    const workbook = await makeWorkbook(results, key => env.BUCKET.get(key));
+    return new Response(workbook, { headers: { 'Content-Disposition': 'attachment; filename="agentic-ai-registrations.xlsx"', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
   }
   const match = path.match(/^\/admin\/(GS-[A-F0-9]{12})(?:\/(proof|review))?$/);
   if (!match) throw new HttpError(404, 'That organizer page is unavailable.');

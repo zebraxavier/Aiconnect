@@ -7,14 +7,14 @@ export default function Registration() {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="description" content="Register for the Exploring Agentic AI workshop on 12 December 2026 at KGiSL IIM Auditorium." />
-        <meta name="theme-color" content="#ffc429" />
+        <meta name="theme-color" content="#0b1028" />
         <title>Register | Exploring Agentic AI Workshop</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/fonts/fonts.css" />
         <link rel="stylesheet" href="/summit.css" />
         <script type="module" src="/registration.js"></script>
       </head>
-      <body data-track="open">
+      <body>
         <a className="skip-link" href="#registration">Skip to registration</a>
         <div className="registration-page">
           <aside className="pass-side" aria-label="Your student pass">
@@ -31,7 +31,7 @@ export default function Registration() {
                   </div>
                   <div className="pass-foot">
                     <p data-pass-track="">Choose your interest</p>
-                    <p className="pass-id"><span data-pass-id="">Issued on saving</span><span className="pass-status" data-pass-status="">Draft</span></p>
+                    <p className="pass-id"><span data-pass-id="">Reference pending</span><span className="pass-status" data-pass-status="">Draft</span></p>
                   </div>
                 </div>
               </div>
@@ -44,6 +44,7 @@ export default function Registration() {
             <main className="form-panel" id="registration">
               <h1 className="visually-hidden">Exploring Agentic AI registration</h1>
               <div id="notice" className="notice" role="status" hidden></div>
+              <div className="form-actions new-registration-actions" id="new-registration-actions" hidden><button className="secondary" id="new-registration" type="button">Start another registration</button></div>
               <ol className="steps" aria-label="Registration timeline">
               <li aria-current="step" data-step="1"><p className="step-label">Details</p>
               <section data-view="details">
@@ -53,6 +54,7 @@ export default function Registration() {
                   <label>Full name<input id="field-name" name="name" autoComplete="name" placeholder="e.g. Ananya Kumar" maxLength="100" required /></label>
                   <label>College or university<input id="field-college" name="college" autoComplete="organization" maxLength="160" required /></label>
                   <label>Degree or programme<input id="field-degree" name="degree" placeholder="e.g. B.E. Computer Science" maxLength="100" required /></label>
+                  <label>Department<input id="field-department" name="department" placeholder="e.g. Computer Science" maxLength="100" required /></label>
                   <label>Mobile number<input id="field-phone" name="phone" type="tel" autoComplete="tel" placeholder="98765 43210" maxLength="23" required /></label>
                   <label>Address<input id="field-address" name="address" autoComplete="street-address" placeholder="Street, city and PIN code" maxLength="500" required /></label>
                   <fieldset className="interest full" id="field-interest">
@@ -78,6 +80,7 @@ export default function Registration() {
                       <button className="secondary" id="verify-email-otp" type="button" disabled>Verify email</button>
                     </div>
                     <p className="email-note" id="email-note" role="status" hidden></p>
+                    <p className="email-note" id="new-email-note" hidden>Using a different email starts a separate registration. Update the student details before sending the OTP.</p>
                   </div>
                   <div className="full"><button className="primary" id="to-payment" type="submit" disabled>Continue to payment</button>
                   <p className="fineprint">We use your details to manage registration and payment.</p></div>
@@ -86,7 +89,7 @@ export default function Registration() {
               <li data-step="2"><p className="step-label">Payment</p>
               <section data-view="payment" hidden>
                 <h2 tabIndex="-1">Pay and upload proof</h2>
-                <p className="intro">Scan the QR in your UPI app. After payment, upload the successful payment screenshot and enter its UTR.</p>
+                <p className="intro">Scan the QR code in your UPI app. After paying, upload a screenshot of your payment receipt and enter its transaction reference (UTR).</p>
                 <div className="payment-card">
                   <div className="qr"><img id="qr-image" alt="UPI payment QR code" hidden /><span id="qr-unavailable">QR not available yet</span></div>
                   <div>
@@ -115,7 +118,6 @@ export default function Registration() {
                 </div>
               </section></li>
               </ol>
-              <div className="form-actions" id="new-registration-actions" hidden><button className="secondary" id="new-registration" type="button">Start another registration</button></div>
               <noscript><p>Enable JavaScript to register.</p></noscript>
             </main>
             <footer className="site-footer form-panel"><span>© KGiSL Institute of Information Management</span><span data-event-contact="" hidden></span></footer>

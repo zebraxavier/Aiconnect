@@ -1,4 +1,4 @@
-import { mountPass, passImage, trackFor } from './pass.js';
+import { mountPass, passImage } from './pass.js';
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const $$ = (selector, parent = document) => Array.from(parent.querySelectorAll(selector));
@@ -20,6 +20,7 @@ let currentView = 'details';
 let previewUrl = '';
 let started = false;
 let detailsBusy = false;
+let paymentBusy = false;
 
 async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const isForm = body instanceof FormData;
@@ -32,7 +33,11 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
     body: body && !isForm ? JSON.stringify(body) : body,
   }).catch(() => { throw new Error('Could not reach the server. Check your connection and try again.'); });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+  if (!response.ok) {
+    const error = new Error(data.error || 'Something went wrong. Please try again.');
+    error.field = data.field;
+    throw error;
+  }
   return data;
 }
 
@@ -64,22 +69,15 @@ function show(view) {
   }
 }
 
-function paintPass(values) {
-  pass.update(values);
-  const track = trackFor(pass.state.interest);
-  document.body.dataset.track = track.slug;
-  $('meta[name="theme-color"]').content = track.color;
-}
-
 function syncPass() {
   if (!registration) return;
   const { name, college, degree, interest, id, status } = registration;
-  paintPass({ name, college, degree, interest, id, status: registration.emailVerified ? statusNames[status] : 'Verify email' });
+  pass.update({ name, college, degree, interest, id, status: registration.emailVerified ? statusNames[status] : 'Verify email' });
 }
 
 function paintTyped() {
   const data = new FormData(detailsForm);
-  paintPass({ name: data.get('name'), college: data.get('college'), degree: data.get('degree'), interest: data.get('interest') || '' });
+  pass.update({ name: data.get('name'), college: data.get('college'), degree: data.get('degree'), interest: data.get('interest') || '' });
 }
 
 function rememberRegistration(data) {
@@ -90,7 +88,7 @@ function rememberRegistration(data) {
 }
 
 $('#new-registration').addEventListener('click', event => {
-  if (detailsBusy || $('#submit-proof').hasAttribute('aria-busy')) return;
+  if (detailsBusy || paymentBusy) return;
   if (!window.confirm('Start a blank form for another student? This browser will switch away from your saved registration.')) return;
   action(event.currentTarget, async () => {
     await api('/registration/new', {});
@@ -107,6 +105,7 @@ function renderEmailControls() {
   const sent = matches && registration.emailCodeSent;
   const seconds = matches ? Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)) : 0;
   const busy = !started || detailsBusy;
+  $('#new-email-note').hidden = !registration?.emailVerified || !email.value.trim() || matches;
   $('#email-code-row').hidden = verified || !sent;
   sendOtp.disabled = busy || verified || seconds > 0;
   sendOtp.classList.toggle('verified', Boolean(verified));
@@ -142,8 +141,8 @@ function renderPayment() {
 
 function renderStatus() {
   const byStatus = {
-    unpaid: ['Your details are saved', 'Return on this browser within 30 days to complete your payment.'],
-    review: ['Payment under review', 'Your screenshot was received. You will get a confirmation email once an organizer verifies the payment.'],
+    unpaid: ['Your details are saved', 'Open the registration page in the same browser within 30 days to complete your payment.'],
+    review: ['Payment under review', 'We received your screenshot. You’ll receive a confirmation email once an organizer verifies your payment.'],
     needs_update: ['A new screenshot is needed', registration.reviewNote || 'The organizer requested a new payment screenshot.'],
     confirmed: ['You’re in. Pass confirmed.', 'The organizer verified your payment. Save your pass image and keep your reference handy.'],
   };
@@ -175,18 +174,38 @@ async function action(button, operation) {
   try {
     await operation();
   } catch (error) {
-    notice(error.message, 'error');
+    if (error.field === 'email' && currentView === 'details') {
+      paintFieldError('email', error.message);
+      email.focus();
+    } else {
+      notice(error.message, 'error');
+    }
   } finally {
     button.removeAttribute('aria-busy');
     button.disabled = false;
   }
 }
 
+async function paymentAction(button, operation) {
+  if (paymentBusy || $('#new-registration').hasAttribute('aria-busy')) return;
+  paymentBusy = true;
+  const controls = [$('#submit-proof'), $('#pay-later'), $('#edit-details'), $('#new-registration')];
+  for (const control of controls) control.disabled = true;
+  try {
+    await action(button, operation);
+  } finally {
+    paymentBusy = false;
+    for (const control of controls) control.disabled = false;
+    $('#submit-proof').disabled = !settings.qr;
+  }
+}
+
 /* Student details */
 const messages = {
   name: 'Enter your full name.', college: 'Enter your college or university.', degree: 'Enter your degree or programme.',
+  department: 'Enter your department.',
   address: 'Enter your address.', email: 'Enter an email address like you@example.com.',
-  phone: 'Enter a 10-digit Indian mobile, or include the country code.', interest: 'Choose a field of interest.',
+  phone: 'Enter a 10-digit Indian mobile number or include the country code.', interest: 'Choose a field of interest.',
 };
 
 function fieldProblem(name) {
@@ -255,13 +274,15 @@ async function saveForm() {
 }
 
 async function detailsAction(button, operation) {
-  if (!started || detailsBusy) return;
+  if (!started || detailsBusy || $('#new-registration').hasAttribute('aria-busy')) return;
   detailsBusy = true;
+  $('#new-registration').disabled = true;
   renderEmailControls();
   try {
     await action(button, operation);
   } finally {
     detailsBusy = false;
+    $('#new-registration').disabled = false;
     renderEmailControls();
   }
 }
@@ -275,7 +296,7 @@ sendOtp.addEventListener('click', () => {
     rememberRegistration(data);
     if (!matchesEmail() || registration.emailVerified) return;
     emailCode.value = '';
-    emailNote.textContent = data.demoCode ? `Demo code: ${data.demoCode}` : 'Email OTP sent. It is valid for 10 minutes.';
+    emailNote.textContent = data.demoCode ? `Demo code: ${data.demoCode}` : 'We emailed your verification code. It expires in 10 minutes.';
     emailNote.hidden = false;
     renderEmailControls();
     emailCode.focus();
@@ -341,8 +362,8 @@ $('#refresh-status').addEventListener('click', event => action(event.currentTarg
   routeRegistration();
   if (registration?.status === 'review') notice('Still under review. You will also get an email when it is confirmed.');
 }));
-$('#pay-later').addEventListener('click', event => action(event.currentTarget, async () => {
-  registration = (await api('/defer', {})).registration;
+$('#pay-later').addEventListener('click', event => paymentAction(event.currentTarget, async () => {
+  rememberRegistration(await api('/defer', {}));
   syncPass();
   renderStatus();
 }));
@@ -375,7 +396,7 @@ function proofProblem() {
   const file = proof.files[0];
   if (!file) return 'Choose a payment screenshot.';
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return 'Choose a PNG, JPG or WebP screenshot.';
-  return file.size > maximumProof ? 'Choose a screenshot under 5 MB.' : '';
+  return file.size > maximumProof ? 'Choose a screenshot up to 5 MB.' : '';
 }
 
 function paintProof() {
@@ -399,7 +420,7 @@ for (const type of ['dragleave', 'drop']) zone.addEventListener(type, () => zone
 paymentForm.noValidate = true;
 paymentForm.addEventListener('submit', event => {
   event.preventDefault();
-  action($('#submit-proof'), async () => {
+  paymentAction($('#submit-proof'), async () => {
     const problem = proofProblem();
     if (problem) throw new Error(problem);
     const reference = paymentForm.elements.reference;
@@ -410,7 +431,7 @@ paymentForm.addEventListener('submit', event => {
     }
     const data = new FormData(paymentForm);
     data.set('reference', utr);
-    registration = (await api('/proof', data)).registration;
+    rememberRegistration(await api('/proof', data));
     paymentForm.reset();
     paintProof();
     syncPass();
@@ -420,14 +441,13 @@ paymentForm.addEventListener('submit', event => {
 
 /* Start */
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
-fetch('/api/summit/event').then(response => (response.ok ? response.json() : null)).then(event => {
-  if (!event) return;
-  for (const key of ['date', 'time', 'venue']) $(`[data-event-${key}]`).textContent = event[key];
-  $('[data-event-contact]').textContent = `Questions: ${event.contact}`;
-  $('[data-event-contact]').hidden = false;
-}).catch(() => { /* contact is optional */ });
 api('/registration').then(data => {
   rememberRegistration(data);
+  if (data.event) {
+    for (const key of ['date', 'time', 'venue']) $(`[data-event-${key}]`).textContent = data.event[key];
+    $('[data-event-contact]').textContent = `Questions: ${data.event.contact}`;
+    $('[data-event-contact]').hidden = false;
+  }
   for (const node of $$('[data-fee]')) node.textContent = settings.fee || 'To be announced';
   if (!registration) {
     const requested = new URL(location.href).searchParams.get('interest');

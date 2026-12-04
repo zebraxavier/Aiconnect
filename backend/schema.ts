@@ -1,4 +1,5 @@
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import { blob, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const registrations = sqliteTable('registrations', {
   id: text().primaryKey().notNull(),
@@ -6,6 +7,7 @@ export const registrations = sqliteTable('registrations', {
   name: text().notNull(),
   college: text().notNull(),
   degree: text().notNull(),
+  department: text(),
   interest: text().notNull(),
   address: text().notNull(),
   email: text().notNull(),
@@ -26,7 +28,11 @@ export const registrations = sqliteTable('registrations', {
   mail_sent_at: integer(),
   created_at: integer().notNull(),
   updated_at: integer().notNull(),
-}, table => [index('registrations_created').on(table.created_at), index('registrations_status').on(table.status)]);
+}, table => [
+  index('registrations_created').on(table.created_at),
+  index('registrations_status').on(table.status),
+  index('registrations_email_normalized').on(sql`lower(trim(${table.email}))`),
+]);
 
 export const verificationCodes = sqliteTable('verification_codes', {
   registration_id: text().notNull().references(() => registrations.id, { onDelete: 'cascade' }),
@@ -54,3 +60,18 @@ export const registrationProofs = sqliteTable('registration_proofs', {
   registration_id: text().notNull().references(() => registrations.id, { onDelete: 'cascade' }),
   fingerprint: text().notNull(),
 }, table => [index('registration_proofs_fingerprint').on(table.fingerprint)]);
+
+export const dailyReportRuns = sqliteTable('daily_report_runs', {
+  scheduled_at: integer().primaryKey(),
+  prepared_at: integer(),
+  payment_workbook: blob(),
+  registration_workbook: blob(),
+  payment_count: integer(),
+  registration_count: integer(),
+  recipients: text(),
+  sent_to: text().notNull().default('[]'),
+});
+
+export const dailyReportedPayments = sqliteTable('daily_reported_payments', {
+  payment_reference: text().primaryKey().notNull(),
+});

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const domain = 'workshop.example.test';
 const origin = `https://${domain}`;
-const password = 'isolated-organizer-password';
+const password = 'prod-test!';
 const config = {
   ...process.env,
   SUMMIT_PUBLIC_ORIGIN: origin,
@@ -21,6 +21,7 @@ const config = {
   APP_SECRET: 'isolated-app-secret-for-production-tests',
   ADMIN_PASSWORD: password,
   SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '',
+  SUMMIT_DAILY_REPORT_RECIPIENTS: '',
   MAIL_FROM: 'Workshop <workshop@example.test>', RESEND_API_KEY: 'mock-mail-key',
   DEMO_MODE: '', PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150',
 };
@@ -29,6 +30,7 @@ test('production catches invalid settings before starting', () => {
   for (const [overrides, error] of [
     [{ SUMMIT_PUBLIC_ORIGIN: 'http://workshop.example.test' }, /public HTTPS origin/],
     [{ ADMIN_PASSWORD: 'short' }, /ADMIN_PASSWORD/],
+    [{ ADMIN_PASSWORD: 'summit-demo-2026' }, /ADMIN_PASSWORD/],
     [{ RESEND_API_KEY: '' }, /Configure SMTP or Resend/],
     [{ PAYMENT_AMOUNT: 'invalid' }, /valid payment amount and QR/],
     [{ SUMMIT_DATA_DIR: 'frontend/public/records' }, /outside the public frontend directory/],

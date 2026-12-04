@@ -6,6 +6,7 @@ export default function Organizer() {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="theme-color" content="#0b1028" />
         <meta name="robots" content="noindex" />
         <title>Organizer | Exploring Agentic AI</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -20,9 +21,9 @@ export default function Organizer() {
           <section id="dashboard" hidden>
             <div className="admin-title"><h1>Registrations</h1><div className="admin-actions"><button id="refresh" className="secondary" type="button">Refresh</button><a className="secondary" href="/api/summit/admin/export">Download Excel</a><button id="logout" className="secondary" type="button">Sign out</button></div></div>
             <div className="status-tabs" id="status-tabs" role="group" aria-label="Filter by payment status"></div>
-            <div className="filters"><label>Search<input type="search" id="search" placeholder="Name, email, mobile, reference or UTR" /></label><label>Track<select id="interest"><option value="">All tracks</option></select></label></div>
+            <div className="filters"><label>Search<input type="search" id="search" placeholder="Name, email, mobile, reference or UTR" /></label><label>Field of interest<select id="interest"><option value="">All fields</option></select></label></div>
             <div className="table-panel">
-              <div className="table-scroll"><table><thead><tr><th>Student</th><th>Contact</th><th>Track</th><th>Payment</th><th><span className="visually-hidden">Action</span></th></tr></thead><tbody id="records"></tbody></table></div>
+              <div className="table-scroll"><table><thead><tr><th>Student</th><th>Contact</th><th>Field of interest</th><th>Payment</th><th><span className="visually-hidden">Action</span></th></tr></thead><tbody id="records"></tbody></table></div>
             </div>
             <div className="pagination"><span id="page-label"></span><button className="secondary" id="previous" type="button">Previous</button><button className="secondary" id="next" type="button">Next</button></div>
           </section>

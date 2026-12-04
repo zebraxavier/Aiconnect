@@ -1,0 +1,158 @@
+import { makeDailyPaymentWorkbook, makeDailyRegistrationWorkbook } from './summit-excel.mjs';
+import { statement } from './summit-http.mjs';
+import { digest, sendEmail } from './summit-providers.mjs';
+
+const day = 86_400_000;
+const minute = 60_000;
+const istOffset = 330 * minute;
+const displayDate = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short', hour12: true,
+});
+
+export function dailyReportSettings(env) {
+  if (!env.SUMMIT_DAILY_REPORT_RECIPIENTS?.trim()) return null;
+  const recipients = env.SUMMIT_DAILY_REPORT_RECIPIENTS.split(',').map(address => address.trim().toLowerCase());
+  if (recipients.length !== 3 || new Set(recipients).size !== 3 || recipients.some(address => !/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(address))) {
+    throw new Error('Set SUMMIT_DAILY_REPORT_RECIPIENTS to three distinct, comma-separated email addresses.');
+  }
+  const time = env.SUMMIT_DAILY_REPORT_TIME?.trim() || '09:00';
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Set SUMMIT_DAILY_REPORT_TIME to an IST time in HH:MM format.');
+  const [hour, minutes] = time.split(':').map(Number);
+  return { recipients, time, offset: (hour * 60 + minutes) * minute };
+}
+
+function nextCutoff(now, config) {
+  const midnight = Math.floor((now + istOffset) / day) * day - istOffset;
+  const cutoff = midnight + config.offset;
+  return cutoff > now ? cutoff : cutoff + day;
+}
+
+function scheduleNext(env, config, now) {
+  const last = statement(env, 'SELECT scheduled_at, prepared_at FROM daily_report_runs ORDER BY scheduled_at DESC LIMIT 1').first();
+  if (last?.prepared_at == null && last?.scheduled_at <= now) return last.scheduled_at;
+  const next = nextCutoff(last?.prepared_at != null ? last.scheduled_at : now, config);
+  if (last?.prepared_at == null && last?.scheduled_at != null) {
+    if (last.scheduled_at !== next) statement(env, 'UPDATE daily_report_runs SET scheduled_at=? WHERE scheduled_at=? AND prepared_at IS NULL', next, last.scheduled_at).run();
+  } else {
+    statement(env, 'INSERT OR IGNORE INTO daily_report_runs (scheduled_at) VALUES (?)', next).run();
+  }
+  return next;
+}
+
+function categorize(records, key, emptyLabel) {
+  const groups = new Map();
+  for (const row of records) {
+    const label = String(row[key] ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const normalized = label.toLowerCase();
+    const group = groups.get(normalized) ?? [label || emptyLabel, 0];
+    group[1]++;
+    groups.set(normalized, group);
+    row[key] = group[0];
+  }
+  return [...groups.values()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en-IN'));
+}
+
+async function prepareRun(env, config, cutoff, now) {
+  const studentColumns = 'id, name, college, department, degree, phone, email, address, interest, email_verified, status';
+  const [payments, registrations] = await env.DB.batch([
+    statement(env, `SELECT name, phone, proof_key, payment_reference FROM (
+      SELECT name, phone, proof_key, payment_reference, submitted_at, id,
+        row_number() OVER (PARTITION BY payment_reference ORDER BY submitted_at, id) AS rank
+      FROM registrations
+      WHERE submitted_at >= ? AND submitted_at < ? AND proof_key IS NOT NULL AND length(payment_reference) = 12
+        AND payment_reference NOT IN (SELECT payment_reference FROM daily_reported_payments)
+    ) WHERE rank = 1 ORDER BY submitted_at, id`, cutoff - day, cutoff),
+    statement(env, `SELECT ${studentColumns} FROM (
+      SELECT ${studentColumns}, created_at,
+        row_number() OVER (
+          PARTITION BY coalesce(nullif(lower(trim(email)), ''), id)
+          ORDER BY CASE status WHEN 'confirmed' THEN 3 WHEN 'review' THEN 2 WHEN 'needs_update' THEN 1 ELSE 0 END DESC,
+            email_verified DESC, updated_at DESC, created_at DESC, id DESC
+        ) AS rank
+      FROM registrations WHERE created_at < ?
+    ) WHERE rank = 1 ORDER BY created_at, id`, cutoff),
+  ]);
+  const readScreenshot = key => env.BUCKET.get(key);
+  const paymentWorkbook = await makeDailyPaymentWorkbook(payments.results, readScreenshot);
+  const students = registrations.results;
+  const colleges = categorize(students, 'college', 'College not recorded');
+  const departments = categorize(students, 'department', 'Department not recorded');
+  const registrationWorkbook = makeDailyRegistrationWorkbook(students, colleges, departments);
+  const [paymentBytes, registrationBytes] = await Promise.all([paymentWorkbook.arrayBuffer(), registrationWorkbook.arrayBuffer()]);
+  await env.DB.batch([
+    statement(env, `UPDATE daily_report_runs SET prepared_at=?, payment_workbook=?, registration_workbook=?, payment_count=?, registration_count=?, recipients=?
+      WHERE scheduled_at=? AND prepared_at IS NULL`, now, new Uint8Array(paymentBytes), new Uint8Array(registrationBytes), payments.results.length, students.length, JSON.stringify(config.recipients), cutoff),
+    ...payments.results.map(row => statement(env, 'INSERT OR IGNORE INTO daily_reported_payments (payment_reference) VALUES (?)', row.payment_reference)),
+  ]);
+}
+
+async function deliverRun(env, config, run) {
+  const sent = new Set(JSON.parse(run.sent_to));
+  const recipients = JSON.parse(run.recipients).filter(address => config.recipients.includes(address));
+  const cutoff = run.scheduled_at;
+  const date = new Date(cutoff + istOffset).toISOString().slice(0, 10);
+  const subject = `Exploring Agentic AI daily reports | ${date}`;
+  const text = [
+    'The daily workshop reports are attached.',
+    `Payment proofs: ${run.payment_count} from ${displayDate.format(cutoff - day)} to ${displayDate.format(cutoff)} IST.`,
+    `Registrations: ${run.registration_count} as of ${displayDate.format(cutoff)} IST, with student details and college and department counts.`,
+  ].join('\n\n');
+  const attachments = [
+    { filename: `payment-proofs-${date}.xlsx`, content: Buffer.from(run.payment_workbook) },
+    { filename: `registration-report-${date}.xlsx`, content: Buffer.from(run.registration_workbook) },
+  ];
+  for (const address of recipients) {
+    if (sent.has(address)) continue;
+    try {
+      await sendEmail(env, {
+        to: address, subject, text, attachments,
+        idempotencyKey: `summit-daily-${cutoff}-${(await digest(address)).slice(0, 24)}`,
+      });
+    } catch (error) {
+      console.error('Daily workshop report email failed:', error.code || error.name);
+      continue;
+    }
+    sent.add(address);
+    statement(env, 'UPDATE daily_report_runs SET sent_to=? WHERE scheduled_at=?', JSON.stringify([...sent]), cutoff).run();
+  }
+  if (recipients.every(address => sent.has(address))) {
+    statement(env, 'UPDATE daily_report_runs SET payment_workbook=NULL, registration_workbook=NULL WHERE scheduled_at=?', cutoff).run();
+  }
+}
+
+export async function runDailyReports(env, config, now = Date.now()) {
+  const cutoff = scheduleNext(env, config, now);
+  if (cutoff <= now) {
+    await prepareRun(env, config, cutoff, now);
+    scheduleNext(env, config, now);
+  }
+  const { results: pending } = statement(env, `SELECT scheduled_at FROM daily_report_runs WHERE payment_workbook IS NOT NULL ORDER BY scheduled_at LIMIT 5`).all();
+  for (const { scheduled_at: scheduledAt } of pending) {
+    const run = statement(env, 'SELECT * FROM daily_report_runs WHERE scheduled_at=?', scheduledAt).first();
+    await deliverRun(env, config, run);
+  }
+}
+
+export function startDailyReports(env, config) {
+  let active;
+  let timer;
+  let stopped = false;
+  const tick = () => {
+    active = runDailyReports(env, config).catch(error => {
+      console.error('Daily workshop report task failed:', error.code || error.name);
+    }).finally(() => {
+      if (!stopped) {
+        const now = Date.now();
+        const untilCutoff = nextCutoff(now, config) - now;
+        timer = setTimeout(tick, Math.max(1, Math.min(minute, untilCutoff)));
+        timer.unref();
+      }
+    });
+  };
+  tick();
+  return async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await active;
+  };
+}

@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -57,6 +57,12 @@ export async function openStorage(data, migrations) {
         if (error.code !== 'ENOENT') throw error;
         return null;
       }
+    },
+    async has(key) {
+      const entry = await stat(resolve(data, key)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      return Boolean(entry?.isFile());
     },
     async delete(key) {
       await unlink(resolve(data, key)).catch(error => { if (error.code !== 'ENOENT') throw error; });

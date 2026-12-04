@@ -17,7 +17,8 @@ export function createSmtpSender(env) {
     maxRecipients: 1,
   });
 
-  return async ({ to, subject, text }) => {
-    await transporter.sendMail({ from, to: { address: to }, subject, text });
+  return async ({ to, subject, text, attachments, idempotencyKey }) => {
+    const messageId = attachments?.length ? `<${idempotencyKey}@${user.split('@').at(-1)}>` : undefined;
+    await transporter.sendMail({ from, to: { address: to }, subject, text, attachments, messageId });
   };
 }

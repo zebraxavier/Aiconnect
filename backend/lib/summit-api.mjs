@@ -1,7 +1,7 @@
 import { admin } from './summit-admin.mjs';
 import { eventInfo } from './summit-event.mjs';
 import { HttpError, client, consumeLimit, cookie, cookieValue, json, readJson, readProof, statement } from './summit-http.mjs';
-import { fingerprint, indexExistingProofs } from './summit-payment.mjs';
+import { fingerprint, indexExistingProofs, removeStoredFiles } from './summit-payment.mjs';
 import { digest, emailReady, equal, makeCode, sendEmail, signature } from './summit-providers.mjs';
 
 const registrationCookie = 'summit_registration';
@@ -56,7 +56,7 @@ async function publicRecord(env, row) {
   const challenge = await statement(env, "SELECT sent_at, expires_at, attempts, proof FROM verification_codes WHERE registration_id=? AND channel='email' AND destination=?", row.id, row.email).first();
   const now = Date.now();
   return {
-    id: row.id, name: row.name, college: row.college, degree: row.degree, interest: row.interest, address: row.address,
+    id: row.id, name: row.name, college: row.college, degree: row.degree, department: row.department || '', interest: row.interest, address: row.address,
     email: row.email, phone: row.phone, emailVerified: Boolean(row.email_verified),
     emailCodeSent: Boolean(challenge?.proof && challenge.expires_at > now && challenge.attempts < 5),
     emailResendIn: challenge ? Math.max(0, challenge.sent_at + 45_000 - now) : 0,
@@ -81,28 +81,32 @@ async function saveDetails(request, env, previous, sessionToken) {
   const name = field(data, 'name', 100, 'full name');
   const college = field(data, 'college', 160, 'college name');
   const degree = field(data, 'degree', 100, 'degree');
+  const department = data.department === undefined ? null : field(data, 'department', 100, 'department');
   const interest = field(data, 'interest', 80, 'field of interest');
   const address = field(data, 'address', 500, 'address');
   const email = field(data, 'email', 254, 'email address').toLowerCase();
   let phone = field(data, 'phone', 23, 'mobile number').replace(/[\s()-]/g, '');
   if (/^[6-9]\d{9}$/.test(phone)) phone = `+91${phone}`;
-  if (!/^\+?[1-9]\d{7,14}$/.test(phone) || !phone.startsWith('+')) throw new HttpError(400, 'Enter a valid mobile number with country code.');
+  if (!/^\+?[1-9]\d{7,14}$/.test(phone) || !phone.startsWith('+')) throw new HttpError(400, 'Enter a valid mobile number with its country code.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.');
   if (!interests.has(interest)) throw new HttpError(400, 'Select a field of interest.');
   const now = Date.now();
-  if (!previous) {
-    await consumeLimit(env, `register:${client(request)}`, 50, hour);
-    sessionToken ||= token();
-    await statement(env, 'INSERT INTO registrations (id, session_hash, name, college, degree, interest, address, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_hash) DO NOTHING', `GS-${token().slice(0, 12).toUpperCase()}`, await digest(sessionToken), name, college, degree, interest, address, email, phone, now, now).run();
+  const switchingStudent = previous && previous.email !== email && (previous.email_verified || previous.status !== 'unpaid');
+  if (!previous || switchingStudent) {
+    // Leave room for drafts while allowing the configured OTP volume on a shared network.
+    await consumeLimit(env, `register:${client(request)}`, Math.max(50, env.OTP_IP_LIMIT * 2), hour);
+    if (!sessionToken || switchingStudent) sessionToken = token();
+    await statement(env, 'INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_hash) DO NOTHING', `GS-${token().slice(0, 12).toUpperCase()}`, await digest(sessionToken), name, college, degree, department, interest, address, email, phone, now, now).run();
   } else {
     if (previous.status !== 'unpaid') throw new HttpError(409, 'Your submitted registration is locked.');
     const [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, interest=?, address=?, email_verified=CASE WHEN email=? THEN email_verified ELSE 0 END, email=?, phone=?, updated_at=? WHERE id=? AND status='unpaid'`, name, college, degree, interest, address, email, email, phone, now, previous.id),
-      statement(env, `DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND destination<>? AND EXISTS (SELECT 1 FROM registrations WHERE id=? AND status='unpaid')`, previous.id, email, previous.id),
+      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=coalesce(?, department), interest=?, address=?, email=?, phone=?, updated_at=? WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0)`, name, college, degree, department, interest, address, email, phone, now, previous.id, previous.email, email),
+      statement(env, `DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND destination<>? AND EXISTS (SELECT 1 FROM registrations WHERE id=? AND email=? AND status='unpaid')`, previous.id, email, previous.id, email),
     ]);
     if (!result.meta.changes) throw new HttpError(409, 'Your submitted registration is locked.');
   }
   const saved = await findRegistration(env, sessionToken);
+  if (!saved || saved.email !== email) throw new HttpError(409, 'This browser switched registrations. Refresh this page before continuing.');
   return json({ registration: await publicRecord(env, saved), settings: visibleSettings(env, saved) }, 200, { 'Set-Cookie': cookie(request, registrationCookie, sessionToken, cookieAge) });
 }
 
@@ -164,21 +168,21 @@ async function submitProof(request, env, row) {
   await indexExistingProofs(env);
   const hash = await fingerprint(bytes);
   const key = `payment-proofs/${row.id}/${crypto.randomUUID()}`;
-  await env.BUCKET.put(key, bytes, { httpMetadata: { contentType: mime } });
+  await env.BUCKET.put(key, bytes);
   let result;
   try {
-    const now = Date.now();
+    const now = Math.max(Date.now(), (row.submitted_at || 0) + 1);
     [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET proof_key=?, proof_type=?, payment_reference=?, payment_fee=?, status='review', deferred=0, review_note=NULL, mail_state='none', mail_started_at=NULL, mail_sent_at=NULL, submitted_at=?, updated_at=? WHERE id=? AND status=? AND email_verified=1 AND NOT ${usedUtr} AND NOT ${usedImage}`, key, mime, reference, payment.fee, now, now, row.id, row.status, row.id, reference, row.id, hash),
+      statement(env, `UPDATE registrations SET proof_key=?, proof_type=?, payment_reference=?, payment_fee=?, status='review', deferred=0, review_note=NULL, mail_state='none', mail_started_at=NULL, mail_sent_at=NULL, submitted_at=?, updated_at=? WHERE id=? AND status=? AND email=? AND email_verified=1 AND proof_key IS ? AND NOT ${usedUtr} AND NOT ${usedImage}`, key, mime, reference, payment.fee, now, now, row.id, row.status, row.email, row.proof_key, row.id, reference, row.id, hash),
       statement(env, `INSERT INTO registration_proofs (proof_key, registration_id, fingerprint) SELECT ?, id, ? FROM registrations WHERE id=? AND proof_key=?`, key, hash, row.id, key),
+      statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT ?, id FROM registrations WHERE id=? AND proof_key=? AND ? IS NOT NULL`, row.proof_key, row.id, key, row.proof_key),
     ]);
   } catch (error) {
-    const current = await statement(env, 'SELECT proof_key FROM registrations WHERE id=?', row.id).first().catch(() => null);
-    if (current && current.proof_key !== key) await env.BUCKET.delete(key).catch(() => {});
+    await env.BUCKET.delete(key).catch(() => {});
     throw error;
   }
   if (!result.meta.changes) await env.BUCKET.delete(key);
-  else if (row.proof_key) await env.BUCKET.delete(row.proof_key).catch(() => {});
+  else if (row.proof_key) await removeStoredFiles(env, row.id);
   const latest = await statement(env, 'SELECT * FROM registrations WHERE id=?', row.id).first();
   if (!result.meta.changes && latest && !['review', 'confirmed'].includes(latest.status)) {
     const duplicates = await statement(env, `SELECT ${usedUtr} AS utr, ${usedImage} AS image`, row.id, reference, row.id, hash).first();
@@ -206,7 +210,7 @@ export async function handleSummit(request, env) {
     }
     if (path === '/registration' && request.method === 'GET') {
       const headers = session ? {} : { 'Set-Cookie': cookie(request, registrationCookie, token(), cookieAge) };
-      return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row) }, 200, headers);
+      return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row), event: eventDetails(env) }, 200, headers);
     }
     if (path === '/registration' && request.method === 'POST') return await saveDetails(request, env, row, session);
     if (request.method !== 'POST') throw new HttpError(404, 'This page is unavailable.');
@@ -214,13 +218,19 @@ export async function handleSummit(request, env) {
     if (path === '/otp/email/send') return await sendCode(request, env, row);
     if (path === '/otp/email/verify') return await checkCode(request, env, row);
     if (path === '/defer') {
-      await statement(env, "UPDATE registrations SET deferred=1, updated_at=? WHERE id=? AND status='unpaid'", Date.now(), row.id).run();
-      return json({ registration: await publicRecord(env, await findRegistration(env, session)) });
+      if (!row.email_verified) throw new HttpError(403, 'Verify your email before choosing a payment option.');
+      await statement(env, "UPDATE registrations SET deferred=1, updated_at=? WHERE id=? AND email=? AND email_verified=1 AND status='unpaid'", Date.now(), row.id, row.email).run();
+      const updated = await findRegistration(env, session);
+      if (!updated || !updated.email_verified) throw new HttpError(409, 'Your registration changed. Refresh and try again.');
+      return json({ registration: await publicRecord(env, updated) });
     }
     if (path === '/proof') return await submitProof(request, env, row);
     throw new HttpError(404, 'This page is unavailable.');
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
+    if (error?.code === 'ERR_SQLITE_ERROR' && error.message === 'registration_email_exists') {
+      return json({ error: 'Already registered using this email address.', field: 'email' }, 409);
+    }
     console.error('Registration request failed.', error?.code || error?.name || 'unknown');
     return json({ error: 'Something went wrong. Please try again.' }, 500);
   }

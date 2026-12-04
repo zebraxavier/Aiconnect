@@ -6,6 +6,7 @@ export default function NotFound() {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="theme-color" content="#0b1028" />
         <meta name="robots" content="noindex" />
         <title>Page not found | Exploring Agentic AI</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
