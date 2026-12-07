@@ -1,4 +1,4 @@
-import { statement } from './summit-http.mjs';
+import { insertOnce, statement } from './summit-http.mjs';
 import { hex } from './summit-providers.mjs';
 
 export const fingerprint = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
@@ -21,6 +21,6 @@ export async function indexExistingProofs(env) {
     const file = await env.BUCKET.get(key);
     if (!file) continue;
     const hash = await fingerprint(file.body);
-    await statement(env, `INSERT OR IGNORE INTO registration_proofs (proof_key, registration_id, fingerprint) SELECT ?, id, ? FROM registrations WHERE id=? AND proof_key=?`, key, hash, id, key).run();
+    await insertOnce(env, 'registration_proofs', 'proof_key', '(proof_key, registration_id, fingerprint) SELECT ?, id, ? FROM registrations WHERE id=? AND proof_key=?', key, hash, id, key).run();
   }
 }

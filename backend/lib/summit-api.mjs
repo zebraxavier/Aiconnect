@@ -1,6 +1,6 @@
 import { admin } from './summit-admin.mjs';
 import { eventInfo } from './summit-event.mjs';
-import { HttpError, client, consumeLimit, cookie, cookieValue, json, readJson, readProof, statement } from './summit-http.mjs';
+import { HttpError, client, consumeLimit, cookie, cookieValue, insertOnce, json, readJson, readProof, statement } from './summit-http.mjs';
 import { fingerprint, indexExistingProofs, removeStoredFiles } from './summit-payment.mjs';
 import { digest, emailReady, equal, makeCode, sendEmail, signature } from './summit-providers.mjs';
 
@@ -96,11 +96,18 @@ async function saveDetails(request, env, previous, sessionToken) {
     // Leave room for drafts while allowing the configured OTP volume on a shared network.
     await consumeLimit(env, `register:${client(request)}`, Math.max(50, env.OTP_IP_LIMIT * 2), hour);
     if (!sessionToken || switchingStudent) sessionToken = token();
-    await statement(env, 'INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_hash) DO NOTHING', `GS-${token().slice(0, 12).toUpperCase()}`, await digest(sessionToken), name, college, degree, department, interest, address, email, phone, now, now).run();
+    const id = `GS-${token().slice(0, 12).toUpperCase()}`;
+    const sessionHash = await digest(sessionToken);
+    const conflict = env.DB.dialect === 'mysql' ? '' : ' ON CONFLICT(session_hash) DO NOTHING';
+    try {
+      await statement(env, `INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${conflict}`, id, sessionHash, name, college, degree, department, interest, address, email, phone, now, now).run();
+    } catch (error) {
+      if (error.code !== 'ER_DUP_ENTRY' || !await findRegistration(env, sessionToken)) throw error;
+    }
   } else {
     if (previous.status !== 'unpaid') throw new HttpError(409, 'Your submitted registration is locked.');
     const [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=coalesce(?, department), interest=?, address=?, email=?, phone=?, updated_at=? WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0)`, name, college, degree, department, interest, address, email, phone, now, previous.id, previous.email, email),
+      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=coalesce(?, department), interest=?, address=?, email=?, phone=?, updated_at=CASE WHEN updated_at>=? THEN updated_at+1 ELSE ? END WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0)`, name, college, degree, department, interest, address, email, phone, now, now, previous.id, previous.email, email),
       statement(env, `DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND destination<>? AND EXISTS (SELECT 1 FROM registrations WHERE id=? AND email=? AND status='unpaid')`, previous.id, email, previous.id, email),
     ]);
     if (!result.meta.changes) throw new HttpError(409, 'Your submitted registration is locked.');
@@ -121,7 +128,13 @@ async function sendCode(request, env, row) {
   await consumeLimit(env, `otp-contact:email:${await digest(destination)}`, 5, hour);
   await consumeLimit(env, `otp-ip:${client(request)}`, env.OTP_IP_LIMIT, hour);
   await consumeLimit(env, 'otp-global:email', 500, hour);
-  const reserved = await statement(env, `INSERT INTO verification_codes (registration_id, channel, destination, proof, sent_at, expires_at, attempts) VALUES (?, 'email', ?, '', ?, ?, 0) ON CONFLICT (registration_id, channel) DO UPDATE SET destination=excluded.destination, proof='', sent_at=excluded.sent_at, expires_at=excluded.expires_at, attempts=0 WHERE sent_at<=?`, row.id, destination, now, now + 600_000, now - 45_000).run();
+  const cutoff = now - 45_000;
+  const reserve = `INSERT INTO verification_codes (registration_id, channel, destination, proof, sent_at, expires_at, attempts) VALUES (?, 'email', ?, '', ?, ?, 0)`;
+  const challengeValues = [row.id, destination, now, now + 600_000];
+  const reservation = env.DB.dialect === 'mysql'
+    ? statement(env, `${reserve} ON DUPLICATE KEY UPDATE destination=IF(sent_at<=?, ?, destination), proof=IF(sent_at<=?, '', proof), expires_at=IF(sent_at<=?, ?, expires_at), attempts=IF(sent_at<=?, 0, attempts), sent_at=IF(sent_at<=?, ?, sent_at)`, ...challengeValues, cutoff, destination, cutoff, cutoff, challengeValues[3], cutoff, cutoff, now)
+    : statement(env, `${reserve} ON CONFLICT (registration_id, channel) DO UPDATE SET destination=excluded.destination, proof='', sent_at=excluded.sent_at, expires_at=excluded.expires_at, attempts=0 WHERE sent_at<=?`, ...challengeValues, cutoff);
+  const reserved = await reservation.run();
   if (!reserved.meta.changes) throw new HttpError(429, 'Wait 45 seconds before requesting another code.');
   const code = makeCode();
   try {
@@ -142,7 +155,13 @@ async function checkCode(request, env, row) {
   if (row.email_verified) return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row) });
   const { code } = await readJson(request);
   if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the six-digit verification code.');
-  const challenge = await statement(env, "UPDATE verification_codes SET attempts=attempts+1 WHERE registration_id=? AND channel='email' AND destination=? AND expires_at>? AND attempts<5 AND proof<>'' RETURNING *", row.id, row.email, Date.now()).first();
+  const currentChallenge = "registration_id=? AND channel='email' AND destination=? AND expires_at>? AND proof<>''";
+  const challengeArgs = [row.id, row.email, Date.now()];
+  const [attempt, challenges] = await env.DB.batch([
+    statement(env, `UPDATE verification_codes SET attempts=attempts+1 WHERE ${currentChallenge} AND attempts<5`, ...challengeArgs),
+    statement(env, `SELECT * FROM verification_codes WHERE ${currentChallenge}`, ...challengeArgs),
+  ]);
+  const challenge = attempt.meta.changes && challenges.results[0];
   if (!challenge) throw new HttpError(400, 'The code expired or reached its attempt limit. Request a new code.');
   const approved = equal(challenge.proof, await signature(env.APP_SECRET, `otp:${row.id}:email:${challenge.destination}:${challenge.sent_at}:${code}`));
   if (!approved) throw new HttpError(400, 'That code is incorrect or expired. Check it or request a new code.');
@@ -156,7 +175,7 @@ async function checkCode(request, env, row) {
   return json({ registration: await publicRecord(env, updated), settings: visibleSettings(env, updated) });
 }
 
-const usedUtr = 'EXISTS (SELECT 1 FROM registrations AS other WHERE other.id<>? AND other.payment_reference=?)';
+const usedUtr = `EXISTS (SELECT 1 FROM (SELECT DISTINCT id FROM registrations WHERE payment_reference=?) AS other WHERE other.id<>?)`;
 const usedImage = 'EXISTS (SELECT 1 FROM registration_proofs WHERE registration_id<>? AND fingerprint=?)';
 
 async function submitProof(request, env, row) {
@@ -173,19 +192,23 @@ async function submitProof(request, env, row) {
   try {
     const now = Math.max(Date.now(), (row.submitted_at || 0) + 1);
     [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET proof_key=?, proof_type=?, payment_reference=?, payment_fee=?, status='review', deferred=0, review_note=NULL, mail_state='none', mail_started_at=NULL, mail_sent_at=NULL, submitted_at=?, updated_at=? WHERE id=? AND status=? AND email=? AND email_verified=1 AND proof_key IS ? AND NOT ${usedUtr} AND NOT ${usedImage}`, key, mime, reference, payment.fee, now, now, row.id, row.status, row.email, row.proof_key, row.id, reference, row.id, hash),
+      statement(env, `UPDATE registrations SET proof_key=?, proof_type=?, payment_reference=?, payment_fee=?, status='review', deferred=0, review_note=NULL, mail_state='none', mail_started_at=NULL, mail_sent_at=NULL, submitted_at=?, updated_at=? WHERE id=? AND status=? AND email=? AND email_verified=1 AND coalesce(proof_key, '')=coalesce(?, '') AND NOT ${usedUtr} AND NOT ${usedImage}`, key, mime, reference, payment.fee, now, now, row.id, row.status, row.email, row.proof_key, reference, row.id, row.id, hash),
       statement(env, `INSERT INTO registration_proofs (proof_key, registration_id, fingerprint) SELECT ?, id, ? FROM registrations WHERE id=? AND proof_key=?`, key, hash, row.id, key),
-      statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT ?, id FROM registrations WHERE id=? AND proof_key=? AND ? IS NOT NULL`, row.proof_key, row.id, key, row.proof_key),
-    ]);
+      insertOnce(env, 'pending_registration_file_deletions', 'file_key', '(file_key, registration_id) SELECT ?, id FROM registrations WHERE id=? AND proof_key=? AND ? IS NOT NULL', row.proof_key, row.id, key, row.proof_key),
+    ], { paymentReview: true });
   } catch (error) {
-    await env.BUCKET.delete(key).catch(() => {});
+    // A disconnected database may have committed the upload before reporting an error.
+    const linked = await env.DB.batch([
+      statement(env, 'SELECT proof_key FROM registration_proofs WHERE proof_key=?', key),
+    ], { paymentReview: true }).then(([proofs]) => proofs.results.length > 0).catch(() => true);
+    if (!linked) await env.BUCKET.delete(key).catch(() => {});
     throw error;
   }
   if (!result.meta.changes) await env.BUCKET.delete(key);
   else if (row.proof_key) await removeStoredFiles(env, row.id);
   const latest = await statement(env, 'SELECT * FROM registrations WHERE id=?', row.id).first();
   if (!result.meta.changes && latest && !['review', 'confirmed'].includes(latest.status)) {
-    const duplicates = await statement(env, `SELECT ${usedUtr} AS utr, ${usedImage} AS image`, row.id, reference, row.id, hash).first();
+    const duplicates = await statement(env, `SELECT ${usedUtr} AS utr, ${usedImage} AS image`, reference, row.id, row.id, hash).first();
     if (duplicates.utr) throw new HttpError(409, 'This UPI reference was already submitted for another registration. Check the reference on your own payment receipt.');
     if (duplicates.image) throw new HttpError(409, 'This screenshot was already submitted for another registration. Upload your own payment receipt.');
   }
@@ -228,7 +251,8 @@ export async function handleSummit(request, env) {
     throw new HttpError(404, 'This page is unavailable.');
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
-    if (error?.code === 'ERR_SQLITE_ERROR' && error.message === 'registration_email_exists') {
+    if ((error?.code === 'ERR_SQLITE_ERROR' && error.message === 'registration_email_exists') ||
+        (error?.code === 'ER_DUP_ENTRY' && /\bregistrations_email_unique['`]?$/i.test(error.sqlMessage || ''))) {
       return json({ error: 'Already registered using this email address.', field: 'email' }, 409);
     }
     console.error('Registration request failed.', error?.code || error?.name || 'unknown');

@@ -14,7 +14,7 @@ Registration for **Exploring Agentic AI: From Concepts to Real-World Application
 
 Students enter their details and verify their email, then pay by UPI and submit a screenshot with the UTR. Organizers review the payment, send a confirmation email and export the list to Excel.
 
-The frontend uses React JSX and retains the existing styles and browser interactions. Express on Node.js serves the pages and API. SQLite stores registrations and Nodemailer handles SMTP.
+Express on Node.js serves the React pages and API. The app supports MySQL or MariaDB for cPanel and SQLite for local use or standalone production. Nodemailer handles SMTP.
 
 ## Try it on your computer
 
@@ -60,7 +60,7 @@ Set `SUMMIT_DAILY_REPORT_RECIPIENTS` in the private server configuration to thre
 - **Payment proofs** has only person name, mobile number, embedded payment screenshot and UTR number for proof submissions from the previous 9:00 AM up to the current 9:00 AM. A UTR already included in a daily report is skipped, including when the screenshot is resubmitted with the same UTR.
 - **Registration report** contains a Student details tab with filters for college and department, and separate College counts and Department counts tabs. It includes registrations saved by the report cutoff, including unpaid or email-unverified records. Historical rows without a department appear under **Department not recorded**.
 
-Run one server process with a persistent SQLite directory. The server must be running at 9:00 IST for on-time delivery. After a restart, scheduled reports and failed deliveries can catch up using the data still available at the time of preparation. Once prepared, the attachments stay the same across delivery retries. Daily delivery is disabled in demo mode.
+Daily reports run in production. After a restart, scheduled reports and failed deliveries can catch up using the data still available at the time of preparation. Once prepared, the attachments stay the same across delivery retries.
 
 Students must enter the 12-digit UPI reference (UTR/RRN) shown on their receipt. The app blocks a reference or an exact screenshot already submitted for a different registration. Compare the amount, date and UTR with the credit in the college bank account before clicking **Verify payment and send confirmation email**.
 
@@ -173,11 +173,51 @@ Copy [the template](.env.example) to `.env` on the server and keep it private.
 | `PAYMENT_AMOUNT` | Optional | Fee in INR. Blank uses the poster fee of 150 |
 | `PAYMENT_UPI_ID` | Optional | Copyable UPI ID and Open UPI app button |
 | `EVENT_DATE`, `EVENT_TIME`, `EVENT_VENUE`, `EVENT_CONTACT` | Optional | Event page and confirmation email. Blank values use the poster details |
-| `SUMMIT_DATA_DIR` | Optional | Data folder, by default `.summit-data/production` |
+| `SUMMIT_DB_DRIVER` | cPanel | `mysql` for MySQL or MariaDB. Standalone production defaults to `sqlite` |
+| `DB_HOST`, `DB_PORT` | For MySQL or MariaDB | Defaults to `localhost` and `3306`. Use the values from your host if different |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD` | For MySQL or MariaDB | Database, assigned database user and that user's password |
+| `DB_TLS`, `DB_TLS_CA_FILE` | Optional | Use `DB_TLS=1` for verified TLS to a remote database. Set `DB_TLS_CA_FILE` to the provider's CA file if supplied |
+| `SUMMIT_DATA_DIR` | Optional | Persistent private folder for payment screenshots and any SQLite database. Defaults to `.summit-data/production` |
+| `SUMMIT_BIND_ADDRESS`, `SUMMIT_PORT` | Optional | Standalone HTTP listener. Defaults to `127.0.0.1` and `3000` unless the host sets `PORT` |
 | `SUMMIT_TRUST_PROXY` | Optional | Set to `1` only behind a private proxy that overwrites `X-Real-IP` |
 | `SUMMIT_OTP_IP_LIMIT` | Optional | Email codes per IP per hour, from 1 to 500. Defaults to 60. Students on the same campus Wi-Fi may share an IP. The new draft limit per IP is twice that value or 50, whichever is higher |
 
 ## Deploy
+
+### cPanel with MySQL or MariaDB
+
+1. In **Databases → Database Wizard**, create the database and its user. Assign that user privileges on the app database, including creating tables. Use MySQL 8 or MariaDB 10.4 or later. [cPanel Database Wizard](https://docs.cpanel.net/cpanel/databases/mysql-database-wizard/)
+2. Upload `genius-summit` to a directory under your cPanel home outside `public_html`. In the project root beside `package.json`, create your private `.env` from `.env.example`. Set the public HTTPS domain, `APP_SECRET`, `ADMIN_PASSWORD`, and email settings. Fill in the database block using the full names shown in cPanel, including any account prefix.
+
+   ```dotenv
+   SUMMIT_DB_DRIVER=mysql
+   DB_HOST=localhost
+   DB_PORT=3306
+   DB_NAME=account_summit
+   DB_USER=account_summituser
+   DB_PASSWORD="your actual database user password"
+   ```
+
+   Use your hosting provider's database address and port if they differ. Passenger handles the public HTTP listener.
+
+3. In **Setup Node.js App**, select Node.js 24 or newer and **Production**. Use the project directory as the application root, the root of your domain or subdomain as the application URL, and `app.cjs` as the startup file. If your host uses **Application Manager**, configure `app.cjs` as the Passenger startup file. [cPanel Node.js deployment](https://docs.cpanel.net/knowledge-base/web-services/how-to-install-a-node.js-application/) · [cPanel custom startup file](https://support.cpanel.net/hc/en-us/articles/360057519553-How-to-create-a-custom-NodeJS-startup-file)
+4. In the cPanel Terminal, activate the Node environment shown by the panel and run these commands from the application root. Restart the app from the panel after the build.
+
+   ```bash
+   npm ci --omit=dev
+   npm run check:env
+   npm run build
+   ```
+
+5. Open `https://your-domain/healthz` and confirm it returns `ok`. The app creates its tables on startup. To back up, export the MySQL database and copy `payment-proofs/` from `SUMMIT_DATA_DIR`.
+
+If Passenger puts the app to sleep, use cPanel **Cron Jobs** for daily reports. Run `npm run reports:run` once during setup to record the next cutoff. Then have the cron job use the same Node 24 executable and private app `.env` at the configured report time, accounting for the cron server's time zone. The MySQL lock coordinates the cron job with the web app if both are running. [cPanel Cron Jobs](https://docs.cpanel.net/cpanel/advanced/cron-jobs/)
+
+```bash
+cd /home/account/genius-summit && /absolute/path/to/node backend/server.mjs --production --reports-once
+```
+
+A fresh MySQL database starts empty. Existing SQLite registrations stay in their SQLite file. Transferring them also requires the matching screenshots.
 
 ### College email verification
 
@@ -185,8 +225,10 @@ Set `SMTP_USER` and `MAIL_FROM` to the approved event mailbox and use its provid
 
 The host needs Node.js 24 or newer and outbound access to the configured SMTP port.
 
+### Standalone Node.js
+
 1. Copy the project to the host and create its private `.env` using the settings above. Set `SUMMIT_PUBLIC_ORIGIN` to the public HTTPS URL.
-2. If moving existing registrations, stop the old app and copy its whole data directory, including `registrations.sqlite` and `payment-proofs/`. Point `SUMMIT_DATA_DIR` at the copy. Local real-email mode stores data in `.summit-data/local`.
+2. If moving an existing SQLite deployment to another SQLite host, stop the old app and copy its whole data directory, including `registrations.sqlite` and `payment-proofs/`. Point `SUMMIT_DATA_DIR` at the copy. Local real-email mode stores data in `.summit-data/local`.
 3. Install production dependencies and start the app:
 
 ```bash
@@ -194,7 +236,7 @@ npm ci --omit=dev
 npm start
 ```
 
-`npm start` builds the React pages, validates that email and payment settings are present, and applies pending SQLite migrations before starting Express. The app listens on `127.0.0.1:3000` by default. Run one Node process with a persistent, writable data directory. Set the production organizer password privately on the host.
+`npm start` builds the React pages, validates email and payment settings, and initializes the selected database before starting Express. The app listens on `127.0.0.1:3000` by default. Use a persistent, writable data directory. For SQLite, run one Node process.
 
 ### HTTPS reverse proxy
 
@@ -233,12 +275,17 @@ Open `/organizer/sign-in` on the same public domain used for registration.
 | `frontend/build.mjs` | Builds the React pages for Express |
 | `backend/server.mjs` | Express routes and application startup |
 | `backend/lib/` | OTP, registration, payment proof, organizer actions, email and Excel |
-| `backend/storage.mjs` | SQLite and private payment screenshot storage |
-| `backend/migrations/` | The existing SQL migrations |
+| `backend/storage.mjs`, `backend/storage-mysql.mjs` | Database adapters and private payment screenshot storage |
+| `backend/migrations/` | SQLite schema migrations |
+| `backend/mysql/schema.sql` | Initial MySQL and MariaDB tables |
 | `backend/assets/payment-qr.png` | Bundled payment QR |
 | `tests/` | Demo and production integration tests |
 
 ## Checks
+
+`npm run check:env` checks the cPanel production settings without starting the server, opening the database, or sending email. For standalone production, run `node backend/server.mjs --production --check-config`. Use `/healthz` after deployment to verify the database connection.
+
+To run the production and report integration tests on MySQL or MariaDB, set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the test shell and run `npm run check` with `SUMMIT_TEST_MYSQL=1`. Use a fresh disposable database for each run because the report tests write fixtures.
 
 Run `npm run check` with development dependencies installed. It checks the source, builds the frontend, and runs the demo and production flows against temporary SQLite databases. The production test uses simulated email delivery and verifies secure cookies, organizer access, proof submission, replacement requests and approval.
 

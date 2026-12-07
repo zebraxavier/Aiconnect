@@ -71,10 +71,20 @@ export async function readProof(request) {
 
 export const statement = (env, query, ...parameters) => env.DB.prepare(query).bind(...parameters);
 
+export function insertOnce(env, table, key, values, ...parameters) {
+  const mysql = env.DB.dialect === 'mysql';
+  const insert = mysql ? 'INSERT' : 'INSERT OR IGNORE';
+  const conflict = mysql ? ` ON DUPLICATE KEY UPDATE ${key}=${table}.${key}` : '';
+  return statement(env, `${insert} INTO ${table} ${values}${conflict}`, ...parameters);
+}
+
 export async function consumeLimit(env, key, maximum, window) {
   const now = Date.now();
   const slot = Math.floor(now / window);
-  const insert = statement(env, 'INSERT INTO request_limits (bucket, hits, expires_at) VALUES (?, 1, ?) ON CONFLICT (bucket) DO UPDATE SET hits=hits+1 WHERE hits < ?', `${key}:${slot}`, (slot + 1) * window, maximum);
+  const conflict = env.DB.dialect === 'mysql'
+    ? 'ON DUPLICATE KEY UPDATE hits=IF(hits < ?, hits+1, hits)'
+    : 'ON CONFLICT (bucket) DO UPDATE SET hits=hits+1 WHERE hits < ?';
+  const insert = statement(env, `INSERT INTO request_limits (bucket, hits, expires_at) VALUES (?, 1, ?) ${conflict}`, `${key}:${slot}`, (slot + 1) * window, maximum);
   const cleanup = statement(env, 'DELETE FROM request_limits WHERE expires_at < ?', now - 86_400_000);
   const [result] = await env.DB.batch([insert, cleanup]);
   if (!result.meta.changes) throw new HttpError(429, 'Too many attempts. Please try again later.');

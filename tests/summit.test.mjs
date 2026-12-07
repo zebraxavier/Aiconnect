@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { settings } from '../backend/lib/summit-api.mjs';
 import { dailyReportSettings, runDailyReports } from '../backend/lib/summit-daily-reports.mjs';
-import { openStorage } from '../backend/storage.mjs';
+import { openStorage, productionDatabase } from '../backend/storage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const demoPassword = 'test-demo!';
@@ -341,9 +341,11 @@ function workbookPart(bytes, name) {
 
 test('daily 9 AM IST reports separate payment windows, aggregate all registrations and retry only failed recipients', async t => {
   const reportData = await mkdtemp(join(tmpdir(), 'summit-daily-reports-'));
-  const { sqlite, db, bucket } = await openStorage(reportData, join(root, 'backend/migrations'));
-  let connection = sqlite;
-  t.after(async () => { connection?.close(); await rm(reportData, { recursive: true, force: true }); });
+  const mysql = process.env.SUMMIT_TEST_MYSQL === '1' ? productionDatabase({ ...process.env, SUMMIT_DB_DRIVER: 'mysql' }) : null;
+  let storage;
+  t.after(async () => { await storage?.close(); await rm(reportData, { recursive: true, force: true }); });
+  storage = await openStorage(reportData, join(root, 'backend/migrations'), mysql);
+  const { db, bucket } = storage;
   const addresses = ['first@example.test', 'second@example.test', 'third@example.test'];
   const sent = [];
   let failSecond = true;
@@ -364,15 +366,15 @@ test('daily 9 AM IST reports separate payment windows, aggregate all registratio
     const image = await sharp({ create: { width: 300 + index, height: 440, channels: 3, background: '#713aba' } }).toFormat(format).toBuffer();
     await bucket.put(`screenshots/${index}`, image);
   }
-  const insert = sqlite.prepare(`INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, proof_key, payment_reference, submitted_at, created_at, updated_at)
+  const insert = db.prepare(`INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, proof_key, payment_reference, submitted_at, created_at, updated_at)
     VALUES (?, ?, ?, ?, 'MCA', ?, 'Cybersecurity', 'Test Street', ?, '+919876512345', ?, ?, ?, ?, ?)`);
-  const add = ({ id, name, college, department, created, submitted, utr }) => insert.run(
+  const add = ({ id, name, college, department, created, submitted, utr }) => insert.bind(
     id, id, name, college, department, `${id}@example.test`, utr ? `screenshots/${Number(utr)}` : null, utr ?? null, submitted ?? null, created, created,
-  );
-  add({ id: 'old', name: 'Old student', college: 'Example College', department: null, created: cutoff - 2 * day, submitted: cutoff - day - 1, utr: '000000000001' });
-  add({ id: 'start', name: 'Window start', college: 'Example College', department: 'Computer Science', created: cutoff - day, submitted: cutoff - day, utr: '000000000002' });
-  add({ id: 'end', name: 'At cutoff', college: 'Other College', department: 'Engineering', created: cutoff, submitted: cutoff, utr: '000000000003' });
-  add({ id: 'draft', name: 'Pending registration', college: ' example  college ', department: 'computer science', created: cutoff - 1 });
+  ).run();
+  await add({ id: 'old', name: 'Old student', college: 'Example College', department: null, created: cutoff - 2 * day, submitted: cutoff - day - 1, utr: '000000000001' });
+  await add({ id: 'start', name: 'Window start', college: 'Example College', department: 'Computer Science', created: cutoff - day, submitted: cutoff - day, utr: '000000000002' });
+  await add({ id: 'end', name: 'At cutoff', college: 'Other College', department: 'Engineering', created: cutoff, submitted: cutoff, utr: '000000000003' });
+  await add({ id: 'draft', name: 'Pending registration', college: ' example  college ', department: 'computer science', created: cutoff - 1 });
 
   await runDailyReports(env, config, cutoff - 1);
   assert.equal(sent.length, 0);
@@ -412,17 +414,16 @@ test('daily 9 AM IST reports separate payment windows, aggregate all registratio
   for (const summary of [colleges, departments]) assert.match(summary, /Total registrations.*?<v>3<\/v>/s);
 
   // Saved attachments remain stable even when a student's proof is resubmitted before a retry.
-  sqlite.prepare('UPDATE registrations SET submitted_at=? WHERE id=?').run(cutoff + 1, 'start');
+  await db.prepare('UPDATE registrations SET submitted_at=? WHERE id=?').bind(cutoff + 1, 'start').run();
   failSecond = false;
   await runDailyReports(env, config, cutoff + 60_000);
   assert.deepEqual(sent.map(message => message.to), [...addresses, addresses[1]]);
   assert.equal(sent[1].idempotencyKey, sent[3].idempotencyKey);
   assert.deepEqual(sent[1].attachments, sent[3].attachments);
-  connection.close();
-  connection = null;
-  const restarted = await openStorage(reportData, join(root, 'backend/migrations'));
-  connection = restarted.sqlite;
-  Object.assign(env, { DB: restarted.db, BUCKET: restarted.bucket });
+  await storage.close();
+  storage = null;
+  storage = await openStorage(reportData, join(root, 'backend/migrations'), mysql);
+  Object.assign(env, { DB: storage.db, BUCKET: storage.bucket });
   await runDailyReports(env, config, cutoff + day);
   assert.equal(sent.length, 7);
   assert.match(sent[4].text, /Payment proofs: 1/);

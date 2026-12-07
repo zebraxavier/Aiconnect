@@ -1,5 +1,5 @@
 import { makeDailyPaymentWorkbook, makeDailyRegistrationWorkbook } from './summit-excel.mjs';
-import { statement } from './summit-http.mjs';
+import { insertOnce, statement } from './summit-http.mjs';
 import { digest, sendEmail } from './summit-providers.mjs';
 
 const day = 86_400_000;
@@ -27,14 +27,14 @@ function nextCutoff(now, config) {
   return cutoff > now ? cutoff : cutoff + day;
 }
 
-function scheduleNext(env, config, now) {
-  const last = statement(env, 'SELECT scheduled_at, prepared_at FROM daily_report_runs ORDER BY scheduled_at DESC LIMIT 1').first();
+async function scheduleNext(env, config, now) {
+  const last = await statement(env, 'SELECT scheduled_at, prepared_at FROM daily_report_runs ORDER BY scheduled_at DESC LIMIT 1').first();
   if (last?.prepared_at == null && last?.scheduled_at <= now) return last.scheduled_at;
   const next = nextCutoff(last?.prepared_at != null ? last.scheduled_at : now, config);
   if (last?.prepared_at == null && last?.scheduled_at != null) {
-    if (last.scheduled_at !== next) statement(env, 'UPDATE daily_report_runs SET scheduled_at=? WHERE scheduled_at=? AND prepared_at IS NULL', next, last.scheduled_at).run();
+    if (last.scheduled_at !== next) await statement(env, 'UPDATE daily_report_runs SET scheduled_at=? WHERE scheduled_at=? AND prepared_at IS NULL', next, last.scheduled_at).run();
   } else {
-    statement(env, 'INSERT OR IGNORE INTO daily_report_runs (scheduled_at) VALUES (?)', next).run();
+    await insertOnce(env, 'daily_report_runs', 'scheduled_at', '(scheduled_at) VALUES (?)', next).run();
   }
   return next;
 }
@@ -57,20 +57,20 @@ async function prepareRun(env, config, cutoff, now) {
   const [payments, registrations] = await env.DB.batch([
     statement(env, `SELECT name, phone, proof_key, payment_reference FROM (
       SELECT name, phone, proof_key, payment_reference, submitted_at, id,
-        row_number() OVER (PARTITION BY payment_reference ORDER BY submitted_at, id) AS rank
+        row_number() OVER (PARTITION BY payment_reference ORDER BY submitted_at, id) AS payment_rank
       FROM registrations
       WHERE submitted_at >= ? AND submitted_at < ? AND proof_key IS NOT NULL AND length(payment_reference) = 12
         AND payment_reference NOT IN (SELECT payment_reference FROM daily_reported_payments)
-    ) WHERE rank = 1 ORDER BY submitted_at, id`, cutoff - day, cutoff),
+    ) AS ranked_payments WHERE payment_rank = 1 ORDER BY submitted_at, id`, cutoff - day, cutoff),
     statement(env, `SELECT ${studentColumns} FROM (
       SELECT ${studentColumns}, created_at,
         row_number() OVER (
           PARTITION BY coalesce(nullif(lower(trim(email)), ''), id)
           ORDER BY CASE status WHEN 'confirmed' THEN 3 WHEN 'review' THEN 2 WHEN 'needs_update' THEN 1 ELSE 0 END DESC,
             email_verified DESC, updated_at DESC, created_at DESC, id DESC
-        ) AS rank
+        ) AS email_rank
       FROM registrations WHERE created_at < ?
-    ) WHERE rank = 1 ORDER BY created_at, id`, cutoff),
+    ) AS ranked_students WHERE email_rank = 1 ORDER BY created_at, id`, cutoff),
   ]);
   const readScreenshot = key => env.BUCKET.get(key);
   const paymentWorkbook = await makeDailyPaymentWorkbook(payments.results, readScreenshot);
@@ -81,8 +81,8 @@ async function prepareRun(env, config, cutoff, now) {
   const [paymentBytes, registrationBytes] = await Promise.all([paymentWorkbook.arrayBuffer(), registrationWorkbook.arrayBuffer()]);
   await env.DB.batch([
     statement(env, `UPDATE daily_report_runs SET prepared_at=?, payment_workbook=?, registration_workbook=?, payment_count=?, registration_count=?, recipients=?
-      WHERE scheduled_at=? AND prepared_at IS NULL`, now, new Uint8Array(paymentBytes), new Uint8Array(registrationBytes), payments.results.length, students.length, JSON.stringify(config.recipients), cutoff),
-    ...payments.results.map(row => statement(env, 'INSERT OR IGNORE INTO daily_reported_payments (payment_reference) VALUES (?)', row.payment_reference)),
+      WHERE scheduled_at=? AND prepared_at IS NULL`, now, Buffer.from(paymentBytes), Buffer.from(registrationBytes), payments.results.length, students.length, JSON.stringify(config.recipients), cutoff),
+    ...payments.results.map(row => insertOnce(env, 'daily_reported_payments', 'payment_reference', '(payment_reference) VALUES (?)', row.payment_reference)),
   ]);
 }
 
@@ -113,24 +113,29 @@ async function deliverRun(env, config, run) {
       continue;
     }
     sent.add(address);
-    statement(env, 'UPDATE daily_report_runs SET sent_to=? WHERE scheduled_at=?', JSON.stringify([...sent]), cutoff).run();
+    await statement(env, 'UPDATE daily_report_runs SET sent_to=? WHERE scheduled_at=?', JSON.stringify([...sent]), cutoff).run();
   }
   if (recipients.every(address => sent.has(address))) {
-    statement(env, 'UPDATE daily_report_runs SET payment_workbook=NULL, registration_workbook=NULL WHERE scheduled_at=?', cutoff).run();
+    await statement(env, 'UPDATE daily_report_runs SET payment_workbook=NULL, registration_workbook=NULL WHERE scheduled_at=?', cutoff).run();
+  }
+}
+
+async function processDailyReports(env, config, now) {
+  const cutoff = await scheduleNext(env, config, now);
+  if (cutoff <= now) {
+    await prepareRun(env, config, cutoff, now);
+    await scheduleNext(env, config, now);
+  }
+  const { results: pending } = await statement(env, `SELECT scheduled_at FROM daily_report_runs WHERE payment_workbook IS NOT NULL ORDER BY scheduled_at LIMIT 5`).all();
+  for (const { scheduled_at: scheduledAt } of pending) {
+    const run = await statement(env, 'SELECT * FROM daily_report_runs WHERE scheduled_at=?', scheduledAt).first();
+    await deliverRun(env, config, run);
   }
 }
 
 export async function runDailyReports(env, config, now = Date.now()) {
-  const cutoff = scheduleNext(env, config, now);
-  if (cutoff <= now) {
-    await prepareRun(env, config, cutoff, now);
-    scheduleNext(env, config, now);
-  }
-  const { results: pending } = statement(env, `SELECT scheduled_at FROM daily_report_runs WHERE payment_workbook IS NOT NULL ORDER BY scheduled_at LIMIT 5`).all();
-  for (const { scheduled_at: scheduledAt } of pending) {
-    const run = statement(env, 'SELECT * FROM daily_report_runs WHERE scheduled_at=?', scheduledAt).first();
-    await deliverRun(env, config, run);
-  }
+  if (env.DB.withReportLock) return env.DB.withReportLock(() => processDailyReports(env, config, now));
+  return processDailyReports(env, config, now);
 }
 
 export function startDailyReports(env, config) {

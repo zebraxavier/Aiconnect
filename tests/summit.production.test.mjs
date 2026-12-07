@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 
@@ -19,8 +21,10 @@ const config = {
   SUMMIT_BIND_ADDRESS: '127.0.0.1',
   SUMMIT_PORT: '0',
   SUMMIT_OTP_IP_LIMIT: '60',
+  SUMMIT_DB_DRIVER: 'sqlite', DB_HOST: '', DB_PORT: '', DB_NAME: '', DB_USER: '', DB_PASSWORD: '', DB_TLS: '', DB_TLS_CA_FILE: '',
   APP_SECRET: 'isolated-app-secret-for-production-tests',
   ADMIN_PASSWORD: password,
+  SUMMIT_DEMO_ADMIN_PASSWORD: '',
   SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '',
   SUMMIT_DAILY_REPORT_RECIPIENTS: '',
   MAIL_FROM: 'Workshop <workshop@example.test>', RESEND_API_KEY: 'mock-mail-key',
@@ -34,6 +38,8 @@ test('production catches invalid settings before starting', () => {
     [{ ADMIN_PASSWORD: 'summit-demo-2026' }, /ADMIN_PASSWORD/],
     [{ RESEND_API_KEY: '' }, /Configure SMTP or Resend/],
     [{ PAYMENT_AMOUNT: 'invalid' }, /valid payment amount and QR/],
+    [{ SUMMIT_DB_DRIVER: 'mysql' }, /DB_NAME, DB_USER, DB_PASSWORD/],
+    [{ DB_NAME: 'unselected_database' }, /Set SUMMIT_DB_DRIVER=mysql/],
     [{ SUMMIT_DATA_DIR: 'frontend/public/records' }, /outside the public frontend directory/],
   ]) {
     const child = spawnSync(process.execPath, ['backend/server.mjs', '--production'], {
@@ -41,6 +47,43 @@ test('production catches invalid settings before starting', () => {
     });
     assert.equal(child.status, 1);
     assert.match(child.stderr, error);
+  }
+});
+
+test('cPanel config check reports multiple errors and never needs a database connection', () => {
+  const check = overrides => spawnSync(process.execPath, ['app.cjs', '--check-config'], {
+    cwd: root, env: { ...config, SUMMIT_DB_DRIVER: 'mysql', DB_PORT: '1', ...overrides }, encoding: 'utf8', timeout: 5_000,
+  });
+  const invalid = check({ SUMMIT_PUBLIC_ORIGIN: '', SUMMIT_DEMO_ADMIN_PASSWORD: password, SMTP_HOST: 'smtp.example.test' });
+  assert.equal(invalid.status, 1);
+  for (const key of ['SUMMIT_PUBLIC_ORIGIN', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'ADMIN_PASSWORD', 'SMTP_USER', 'SMTP_PASSWORD']) {
+    assert.ok(invalid.stderr.includes(key));
+  }
+  const valid = check({ DB_NAME: 'summit_fixture', DB_USER: 'summit_fixture', DB_PASSWORD: 'database-test-secret' });
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.match(valid.stdout, /Production configuration is valid.*MySQL/);
+  assert.doesNotMatch(valid.stdout + valid.stderr, /database-test-secret|mock-mail-key|prod-test!/);
+});
+
+test('one-shot production report runner initializes the next report without opening HTTP', async () => {
+  const data = await mkdtemp(join(tmpdir(), 'workshop-one-shot-report-'));
+  try {
+    const child = spawnSync(process.execPath, ['backend/server.mjs', '--production', '--reports-once'], {
+      cwd: root, env: { ...config, SUMMIT_DATA_DIR: data, SUMMIT_DAILY_REPORT_RECIPIENTS: 'first@example.test,second@example.test,third@example.test' },
+      encoding: 'utf8', timeout: 5_000,
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert.doesNotMatch(child.stdout, /listening/);
+    const db = new DatabaseSync(join(data, 'registrations.sqlite'), { readOnly: true });
+    try {
+      const row = db.prepare('SELECT scheduled_at, prepared_at FROM daily_report_runs').get();
+      assert.ok(row.scheduled_at > Date.now() - 5_000);
+      assert.equal(row.prepared_at, null);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(data, { recursive: true, force: true });
   }
 });
 
@@ -64,22 +107,36 @@ function visitor(port) {
 }
 
 test('production keeps data private and completes workshop registration and both review emails', async () => {
+  const mysql = process.env.SUMMIT_TEST_MYSQL === '1';
+  const database = mysql ? {
+    SUMMIT_DB_DRIVER: 'mysql', DB_HOST: process.env.DB_HOST ?? '', DB_PORT: process.env.DB_PORT ?? '',
+    DB_NAME: process.env.DB_NAME ?? '', DB_USER: process.env.DB_USER ?? '', DB_PASSWORD: process.env.DB_PASSWORD ?? '',
+    DB_TLS: process.env.DB_TLS ?? '', DB_TLS_CA_FILE: process.env.DB_TLS_CA_FILE ?? '',
+  } : {};
   const data = await mkdtemp(join(tmpdir(), 'workshop-production-'));
   const mailPath = join(data, 'mail.jsonl');
+  const confirmationGate = join(data, 'confirmation-release');
   const child = spawn(process.execPath, ['--input-type=module', '-', '--production'], {
-    cwd: root, env: { ...config, SUMMIT_DATA_DIR: data, TEST_MAIL_PATH: mailPath }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: root, env: { ...config, ...database, SUMMIT_DATA_DIR: data, TEST_MAIL_PATH: mailPath, TEST_CONFIRMATION_GATE: confirmationGate }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   const stopped = once(child, 'exit');
   child.stdin.end(`
     import assert from 'node:assert/strict';
     import { appendFile } from 'node:fs/promises';
+    import { existsSync } from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
     globalThis.fetch = async (url, options) => {
       assert.equal(url, 'https://api.resend.com/emails');
       assert.equal(options.headers.Authorization, 'Bearer mock-mail-key');
       await appendFile(process.env.TEST_MAIL_PATH, options.body + '\\n');
+      if (options.headers['Idempotency-Key'].startsWith('summit-confirmation-')) {
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(process.env.TEST_CONFIRMATION_GATE) && Date.now() < deadline) await delay(20);
+        assert.ok(existsSync(process.env.TEST_CONFIRMATION_GATE), 'Confirmation email gate timed out');
+      }
       return Response.json({ id: 'test-email' });
     };
-    await import('./backend/server.mjs');
+    await import(${JSON.stringify(mysql ? './app.cjs' : './backend/server.mjs')});
   `);
   try {
     const port = await new Promise((resolve, reject) => {
@@ -131,6 +188,9 @@ test('production keeps data private and completes workshop registration and both
     const saved = await post(student, '/api/summit/registration', details);
     assert.equal(saved.status, 200);
     const id = JSON.parse(saved.text).registration.id;
+    const duplicate = await post(visitor(port), '/api/summit/registration', { ...details, email: details.email.toUpperCase() });
+    assert.equal(duplicate.status, 409);
+    assert.equal(JSON.parse(duplicate.text).field, 'email');
     const otp = await post(student, '/api/summit/otp/email/send', {});
     assert.equal(otp.status, 200);
     assert.equal(JSON.parse(otp.text).demoCode, undefined);
@@ -153,6 +213,9 @@ test('production keeps data private and completes workshop registration and both
     assert.equal((await student(`${record}/proof`)).status, 401);
     assert.equal((await post(admin, '/api/summit/admin/session', { password })).status, 200);
     assert.equal((await admin('/admin')).status, 200);
+    const search = await admin('/api/summit/admin/list?q=WORKSHOP%20STUDENT');
+    assert.equal(search.status, 200);
+    assert.equal(JSON.parse(search.text).registrations[0].id, id);
     const stored = await admin(`${record}/proof`);
     assert.equal(stored.status, 200);
     assert.deepEqual(stored.bytes, receipt);
@@ -163,12 +226,25 @@ test('production keeps data private and completes workshop registration and both
     assert.ok(requestEmail.text.includes(`${origin}/register`));
     assert.match(requestEmail.text, /Reason: Please show the UTR/);
     assert.equal((await upload()).status, 200);
-    const approval = await post(admin, `${record}/review`, { action: 'approve' });
+    const approvalRequest = post(admin, `${record}/review`, { action: 'approve' });
+    try {
+      const deadline = Date.now() + 4_000;
+      while ((await messages()).length < 3 && Date.now() < deadline) await delay(20);
+      assert.equal((await messages()).length, 3);
+      assert.equal((await admin(record, { method: 'DELETE' })).status, 409);
+      assert.equal((await admin(`/api/summit/admin/list`)).status, 200);
+      assert.equal((await admin(`${record}/proof`)).status, 200);
+    } finally {
+      await writeFile(confirmationGate, 'ready');
+    }
+    const approval = await approvalRequest;
     assert.equal(JSON.parse(approval.text).registration.mail_state, 'sent');
     const [, , confirmation] = await messages();
     assert.match(confirmation.text, /Exploring Agentic AI workshop/);
     assert.match(confirmation.text, /123456789012/);
     assert.equal((await admin('/api/summit/admin/export')).status, 200);
+    assert.equal((await admin(record, { method: 'DELETE' })).status, 200);
+    assert.equal((await admin(`${record}/proof`)).status, 404);
   } finally {
     if (child.exitCode === null) { child.kill(); await stopped; }
     await rm(data, { recursive: true, force: true });

@@ -1,9 +1,20 @@
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { mysqlSettings, openMysql } from './storage-mysql.mjs';
 
-export async function openStorage(data, migrations) {
-  await mkdir(data, { recursive: true });
+export function productionDatabase(env, { requireMysql = false } = {}) {
+  const driver = env.SUMMIT_DB_DRIVER?.trim().toLowerCase() || 'sqlite';
+  if (driver === 'mysql') return mysqlSettings(env);
+  if (driver !== 'sqlite') throw new Error('Set SUMMIT_DB_DRIVER to mysql or sqlite.');
+  if (requireMysql) throw new Error('Set SUMMIT_DB_DRIVER=mysql and the DB_* settings for cPanel.');
+  if ([env.DB_HOST, env.DB_PORT, env.DB_NAME, env.DB_USER, env.DB_PASSWORD, env.DB_TLS, env.DB_TLS_CA_FILE].some(Boolean)) {
+    throw new Error('Set SUMMIT_DB_DRIVER=mysql to use the DB_* connection settings.');
+  }
+  return null;
+}
+
+async function openSqlite(data, migrations) {
   const sqlite = new DatabaseSync(resolve(data, 'registrations.sqlite'));
   sqlite.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);');
   for (const name of (await readdir(migrations)).filter(file => file.endsWith('.sql')).sort()) {
@@ -30,6 +41,7 @@ export async function openStorage(data, migrations) {
   }
 
   const db = {
+    dialect: 'sqlite',
     prepare: query => new Statement(query),
     async batch(statements) {
       sqlite.exec('BEGIN IMMEDIATE');
@@ -43,7 +55,12 @@ export async function openStorage(data, migrations) {
       }
     },
   };
+  return { sqlite, db, ping: () => sqlite.prepare('SELECT 1').get(), close: () => sqlite.close() };
+}
 
+export async function openStorage(data, migrations, mysql = null) {
+  await mkdir(data, { recursive: true });
+  const storage = mysql ? await openMysql(mysql) : await openSqlite(data, migrations);
   const bucket = {
     async put(key, bytes) {
       const location = resolve(data, key);
@@ -69,5 +86,5 @@ export async function openStorage(data, migrations) {
     },
   };
 
-  return { sqlite, db, bucket };
+  return { ...storage, bucket };
 }

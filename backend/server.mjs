@@ -8,44 +8,68 @@ import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { defaultDemoOrganizerPassword, organizerEnabled, organizerPasswordMinLength } from './lib/summit-admin.mjs';
 import { handleSummit, settings } from './lib/summit-api.mjs';
-import { dailyReportSettings, startDailyReports } from './lib/summit-daily-reports.mjs';
+import { dailyReportSettings, runDailyReports, startDailyReports } from './lib/summit-daily-reports.mjs';
 import { notFound, organizerPage, organizerSignInPage, publicPage } from './lib/summit-pages.mjs';
 import { emailReady } from './lib/summit-providers.mjs';
-import { openStorage } from './storage.mjs';
+import { openStorage, productionDatabase } from './storage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const demo = process.argv.includes('--demo');
 const production = process.argv.includes('--production');
+const cpanel = process.argv.includes('--cpanel');
+const checkConfig = process.argv.includes('--check-config');
+const reportsOnce = process.argv.includes('--reports-once');
+const passenger = cpanel && Boolean(globalThis.PhusionPassenger);
 if (demo && production) throw new Error('Choose either demo or production mode.');
+if ((checkConfig || reportsOnce) && !production) throw new Error('Use production mode to check deployment settings or run daily reports.');
 try {
   process.loadEnvFile(resolve(root, '.env'));
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
-const host = production ? process.env.SUMMIT_BIND_ADDRESS || '127.0.0.1' : '127.0.0.1';
-const port = Number(process.env.SUMMIT_PORT || 3000);
-if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('SUMMIT_PORT must be a valid port.');
-const publicOrigin = production ? productionOrigin() : null;
+const configErrors = [];
+function readSetting(read) {
+  try {
+    return read();
+  } catch (error) {
+    configErrors.push(error.message);
+    return null;
+  }
+}
+
+const host = production ? process.env.SUMMIT_BIND_ADDRESS?.trim() || '127.0.0.1' : '127.0.0.1';
+const port = Number(process.env.SUMMIT_PORT?.trim() || (production && process.env.PORT?.trim()) || 3000);
+if (!Number.isInteger(port) || port < 0 || port > 65535) configErrors.push('SUMMIT_PORT must be a valid port.');
+const publicOrigin = production ? readSetting(productionOrigin) : null;
+const mysql = production ? readSetting(() => productionDatabase(process.env, { requireMysql: cpanel })) : null;
 const trustProxy = production && process.env.SUMMIT_TRUST_PROXY === '1';
 const otpIpLimit = Number(process.env.SUMMIT_OTP_IP_LIMIT?.trim() || 60);
-if (!Number.isInteger(otpIpLimit) || otpIpLimit < 1 || otpIpLimit > 500) throw new Error('SUMMIT_OTP_IP_LIMIT must be an integer from 1 to 500.');
+if (!Number.isInteger(otpIpLimit) || otpIpLimit < 1 || otpIpLimit > 500) configErrors.push('SUMMIT_OTP_IP_LIMIT must be an integer from 1 to 500.');
 if (production) {
+  if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) configErrors.push('APP_SECRET must be at least 32 characters in production.');
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password || password.length < organizerPasswordMinLength || password.length > 256 || password === defaultDemoOrganizerPassword || password === process.env.SUMMIT_DEMO_ADMIN_PASSWORD) {
+    configErrors.push(`Set a unique ADMIN_PASSWORD of ${organizerPasswordMinLength} to 256 characters in production.`);
+  }
   process.env.NODE_ENV = 'production';
   process.umask(0o077);
 }
 
-const smtpSend = !demo && process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim()
-  ? (await import('./lib/summit-smtp.mjs')).createSmtpSender(process.env)
-  : undefined;
+const useSmtp = !demo && Boolean(process.env.SMTP_HOST?.trim());
+let smtpSend;
+if (useSmtp) {
+  if (process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim()) {
+    const { createSmtpSender } = await import('./lib/summit-smtp.mjs');
+    smtpSend = readSetting(() => createSmtpSender(process.env));
+  } else if (production) {
+    configErrors.push('Set SMTP_USER and SMTP_PASSWORD when SMTP_HOST is configured.');
+  }
+}
 
 function productionOrigin() {
   const url = URL.parse(process.env.SUMMIT_PUBLIC_ORIGIN || '');
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw new Error('Set SUMMIT_PUBLIC_ORIGIN to the public HTTPS origin, such as https://registration.example.com.');
-  }
-  if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) throw new Error('APP_SECRET must be at least 32 characters in production.');
-  if (!organizerEnabled(process.env) || process.env.ADMIN_PASSWORD === defaultDemoOrganizerPassword) {
-    throw new Error(`Set a unique ADMIN_PASSWORD of ${organizerPasswordMinLength} to 256 characters in production.`);
   }
   return url;
 }
@@ -56,21 +80,37 @@ const data = production
 const publicDir = resolve(root, 'frontend/public');
 const publicRelativeData = relative(publicDir, data);
 if (publicRelativeData === '' || (!isAbsolute(publicRelativeData) && publicRelativeData !== '..' && !publicRelativeData.startsWith(`..${sep}`))) {
-  throw new Error('SUMMIT_DATA_DIR must be outside the public frontend directory.');
+  configErrors.push('SUMMIT_DATA_DIR must be outside the public frontend directory.');
 }
 const paymentQr = demo ? '' : await readFile(new URL('./assets/payment-qr.png', import.meta.url), 'base64');
 const env = {
   ...process.env, SMTP_SEND: smtpSend, OTP_IP_LIMIT: otpIpLimit,
   BUNDLED_PAYMENT_QR: paymentQr && `data:image/png;base64,${paymentQr}`,
 };
-const dailyReports = demo ? null : dailyReportSettings(env);
-if (dailyReports && !emailReady(env)) throw new Error('Configure an email provider before enabling daily workshop reports.');
+const dailyReports = production ? readSetting(() => dailyReportSettings(env)) : null;
 if (production) {
-  if (!emailReady(env)) throw new Error('Configure SMTP or Resend email delivery before starting production.');
-  if (!settings(env).qr) throw new Error('Configure a valid payment amount and QR before starting production.');
+  if (!useSmtp && !emailReady(env)) configErrors.push('Configure SMTP or Resend email delivery before starting production.');
+  if (!settings(env).qr) configErrors.push('Configure a valid payment amount and QR before starting production.');
+  if (reportsOnce && !dailyReports && !env.SUMMIT_DAILY_REPORT_RECIPIENTS?.trim()) configErrors.push('Set SUMMIT_DAILY_REPORT_RECIPIENTS before running daily workshop reports.');
 }
-const { sqlite, db, bucket } = await openStorage(data, fileURLToPath(new URL('./migrations/', import.meta.url)));
+if (configErrors.length) throw new Error(`Configuration needs attention:\n- ${configErrors.join('\n- ')}`);
+if (checkConfig) {
+  const database = mysql ? 'MySQL / MariaDB' : 'SQLite';
+  const email = useSmtp ? 'SMTP' : 'Resend';
+  const reports = dailyReports ? `${dailyReports.time} IST (three recipients)` : 'disabled';
+  await new Promise(resolveWrite => process.stdout.write(`Production configuration is valid. Database: ${database}. Email: ${email}. Daily reports: ${reports}.\n`, resolveWrite));
+  process.exit(0);
+}
+const { db, bucket, ping, close } = await openStorage(data, fileURLToPath(new URL('./migrations/', import.meta.url)), mysql);
 Object.assign(env, { DB: db, BUCKET: bucket });
+if (reportsOnce) {
+  try {
+    await runDailyReports(env, dailyReports);
+  } finally {
+    await close();
+  }
+  process.exit(0);
+}
 if (demo) {
   const outbox = resolve(data, 'outbox');
   await mkdir(outbox, { recursive: true });
@@ -112,9 +152,9 @@ app.use((incoming, outgoing, next) => {
   next();
 });
 
-app.get('/healthz', (incoming, outgoing, next) => {
+app.get('/healthz', async (incoming, outgoing, next) => {
   if (incoming.originalUrl !== '/healthz') return next();
-  sqlite.prepare('SELECT 1').get();
+  await ping();
   outgoing.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
   outgoing.end(incoming.method === 'HEAD' ? undefined : 'ok');
 });
@@ -122,7 +162,9 @@ app.get('/healthz', (incoming, outgoing, next) => {
 function endpoint(handler) {
   return async (incoming, outgoing) => {
     const requestHeaders = new Headers(incoming.headers);
-    const forwarded = trustProxy ? requestHeaders.get('X-Real-IP') : null;
+    const forwarded = passenger
+      ? requestHeaders.get('!~Passenger-Client-Address')
+      : trustProxy && requestHeaders.get('X-Real-IP');
     const address = forwarded && isIP(forwarded) ? forwarded : incoming.socket.remoteAddress;
     requestHeaders.delete('X-Summit-Client-IP');
     if (address) requestHeaders.set('X-Summit-Client-IP', address);
@@ -166,7 +208,9 @@ app.use((error, incoming, outgoing, next) => {
 const server = createServer({ requestTimeout: 60_000, headersTimeout: 15_000 }, app);
 let stopReports = async () => {};
 server.listen(port, host, () => {
-  console.log(`Exploring Agentic AI ${production ? 'production' : demo ? 'demo' : 'local'} listening on ${host}:${server.address().port}`);
+  const address = server.address();
+  const listener = typeof address === 'string' ? 'Passenger' : `${host}:${address.port}`;
+  console.log(`Exploring Agentic AI ${production ? 'production' : demo ? 'demo' : 'local'} listening on ${listener} (${db.dialect})`);
   if (dailyReports) {
     stopReports = startDailyReports(env, dailyReports);
     console.log(`Daily workshop reports scheduled for ${dailyReports.time} IST.`);
@@ -177,7 +221,7 @@ function stop() {
   const reportsStopped = stopReports();
   server.close(async () => {
     await reportsStopped;
-    sqlite.close();
+    await close();
   });
 }
 

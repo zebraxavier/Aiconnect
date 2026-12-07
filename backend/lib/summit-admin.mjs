@@ -1,5 +1,5 @@
 import { eventInfo } from './summit-event.mjs';
-import { HttpError, client, consumeLimit, cookie, cookieValue, json, readJson, statement } from './summit-http.mjs';
+import { HttpError, client, consumeLimit, cookie, cookieValue, insertOnce, json, readJson, statement } from './summit-http.mjs';
 import { digest, equal, sendEmail, signature } from './summit-providers.mjs';
 import { makeWorkbook } from './summit-excel.mjs';
 import { indexExistingProofs, removeStoredFiles } from './summit-payment.mjs';
@@ -38,15 +38,18 @@ async function deleteRegistration(env, id) {
   // Finish an in-flight email before deleting its registration.
   const eligible = "id=? AND (mail_state<>'sending' OR coalesce(mail_started_at, 0)<?)";
   const cutoff = Date.now() - 45_000;
-  const statements = [
-    statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT proof_key, id FROM registrations WHERE ${eligible} AND proof_key IS NOT NULL`, id, cutoff),
-  ];
+  const statements = [];
+  if (env.DB.dialect === 'mysql') {
+    // Keep an email claim from changing eligibility between queuing the file and deleting the row.
+    statements.push(statement(env, 'SELECT id FROM registrations WHERE id=? FOR UPDATE', id));
+  }
+  statements.push(insertOnce(env, 'pending_registration_file_deletions', 'file_key', `(file_key, registration_id) SELECT proof_key, id FROM registrations WHERE ${eligible} AND proof_key IS NOT NULL`, id, cutoff));
   if (env.DEMO_MODE === '1' && env.DEMO_OUTBOX) {
     statements.push(statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT 'outbox/summit-confirmation-' || id || '.json', id FROM registrations WHERE ${eligible}`, id, cutoff));
     statements.push(statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT 'outbox/summit-proof-update-' || id || '.json', id FROM registrations WHERE ${eligible}`, id, cutoff));
   }
   statements.push(statement(env, `DELETE FROM registrations WHERE ${eligible}`, id, cutoff));
-  const results = await env.DB.batch(statements);
+  const results = await env.DB.batch(statements, { paymentReview: true });
   if (!results.at(-1).meta.changes && await statement(env, 'SELECT id FROM registrations WHERE id=?', id).first()) {
     throw new HttpError(409, 'An email is being sent. Wait a moment and try again.');
   }
@@ -71,14 +74,14 @@ async function list(request, env) {
     values.push(interest);
   }
   if (search) {
-    filter.push("instr(lower(name || char(31) || college || char(31) || email || char(31) || phone || char(31) || id || char(31) || coalesce(payment_reference, '')), lower(?)) > 0");
+    filter.push("instr(lower(concat_ws('\x1f', name, college, email, phone, id, payment_reference)), lower(?)) > 0");
     values.push(search);
   }
   const where = filter.length ? ` WHERE ${filter.join(' AND ')}` : '';
   // The review queue is first come, first served.
   const order = status === 'review' ? 'submitted_at ASC, id ASC' : 'created_at DESC, id DESC';
   const results = await env.DB.batch([
-    statement(env, `SELECT ${columns} FROM registrations${where} ORDER BY ${order} LIMIT 25 OFFSET ?`, ...values, (page - 1) * 25),
+    statement(env, `SELECT ${columns} FROM registrations${where} ORDER BY ${order} LIMIT 25 OFFSET ${(page - 1) * 25}`, ...values),
     statement(env, `SELECT count(*) AS count FROM registrations${where}`, ...values),
     statement(env, 'SELECT status, count(*) AS count FROM registrations GROUP BY status'),
     statement(env, 'SELECT interest, count(*) AS count FROM registrations GROUP BY interest'),
@@ -117,15 +120,15 @@ function reviewEmail(env, row, requestUrl) {
 
 async function deliverReviewEmail(env, row, requestUrl) {
   const now = Date.now();
-  const claimed = await statement(env, `UPDATE registrations SET mail_state='sending', mail_started_at=? WHERE id=? AND status=? AND submitted_at IS ? AND (mail_state IN ('none','pending','failed') OR (mail_state='sending' AND mail_started_at < ?))`, now, row.id, row.status, row.submitted_at, now - 45_000).run();
+  const claimed = await statement(env, `UPDATE registrations SET mail_state='sending', mail_started_at=? WHERE id=? AND status=? AND coalesce(submitted_at, -1)=coalesce(?, -1) AND (mail_state IN ('none','pending','failed') OR (mail_state='sending' AND mail_started_at < ?))`, now, row.id, row.status, row.submitted_at, now - 45_000).run();
   if (!claimed.meta.changes) return;
   try {
     await sendEmail(env, reviewEmail(env, row, requestUrl));
   } catch {
-    await statement(env, "UPDATE registrations SET mail_state='failed' WHERE id=? AND status=? AND submitted_at IS ? AND mail_started_at=?", row.id, row.status, row.submitted_at, now).run();
+    await statement(env, "UPDATE registrations SET mail_state='failed' WHERE id=? AND status=? AND coalesce(submitted_at, -1)=coalesce(?, -1) AND mail_started_at=?", row.id, row.status, row.submitted_at, now).run();
     return;
   }
-  await statement(env, "UPDATE registrations SET mail_state='sent', mail_sent_at=? WHERE id=? AND status=? AND submitted_at IS ? AND mail_started_at=?", Date.now(), row.id, row.status, row.submitted_at, now).run();
+  await statement(env, "UPDATE registrations SET mail_state='sent', mail_sent_at=? WHERE id=? AND status=? AND coalesce(submitted_at, -1)=coalesce(?, -1) AND mail_started_at=?", Date.now(), row.id, row.status, row.submitted_at, now).run();
 }
 
 async function review(request, env, id) {
@@ -139,17 +142,20 @@ async function review(request, env, id) {
   if (action === 'request_update') {
     const message = typeof note === 'string' ? note.trim() : '';
     if (!message || message.length > 500) throw new HttpError(400, 'Enter a message of up to 500 characters.');
-    const result = await statement(env, "UPDATE registrations SET status='needs_update', review_note=?, mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, updated_at=? WHERE id=? AND status='review' AND proof_key IS ? AND submitted_at IS ?", message, now, id, target.proof_key, target.submitted_at).run();
+    const result = await statement(env, "UPDATE registrations SET status='needs_update', review_note=?, mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, updated_at=? WHERE id=? AND status='review' AND coalesce(proof_key, '')=coalesce(?, '') AND coalesce(submitted_at, -1)=coalesce(?, -1)", message, now, id, target.proof_key, target.submitted_at).run();
     if (!result.meta.changes) throw new HttpError(409, 'This payment is no longer awaiting review.');
   } else if (action === 'approve') {
     if (!/^\d{12}$/.test(target.payment_reference || '')) throw new HttpError(409, 'A valid UTR is required. Request a new screenshot and UTR before approving.');
     if (!target.proof_key || !await env.BUCKET.has(target.proof_key)) throw new HttpError(409, 'The screenshot is unavailable. Request a new screenshot before approving.');
     await indexExistingProofs(env);
-    const usedReference = `EXISTS (SELECT 1 FROM registrations AS confirmed WHERE confirmed.status='confirmed' AND confirmed.payment_reference=registrations.payment_reference)`;
-    const usedProof = `EXISTS (SELECT 1 FROM registration_proofs AS proof JOIN registration_proofs AS other ON other.fingerprint=proof.fingerprint JOIN registrations AS confirmed ON confirmed.id=other.registration_id WHERE proof.proof_key=registrations.proof_key AND confirmed.status='confirmed')`;
-    const result = await statement(env, `UPDATE registrations SET status='confirmed', mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, review_note=NULL, approved_at=?, updated_at=? WHERE id=? AND status='review' AND email_verified=1 AND proof_key=? AND submitted_at IS ? AND proof_key IN (SELECT proof_key FROM registration_proofs) AND NOT ${usedReference} AND NOT ${usedProof}`, now, now, id, target.proof_key, target.submitted_at).run();
+    // DISTINCT keeps MySQL from merging a read of the target table into the update.
+    const usedReference = `EXISTS (SELECT 1 FROM (SELECT DISTINCT payment_reference FROM registrations WHERE status='confirmed') AS confirmed WHERE confirmed.payment_reference=registrations.payment_reference)`;
+    const usedProof = `EXISTS (SELECT 1 FROM registration_proofs AS proof JOIN registration_proofs AS other ON other.fingerprint=proof.fingerprint JOIN (SELECT DISTINCT id FROM registrations WHERE status='confirmed') AS confirmed ON confirmed.id=other.registration_id WHERE proof.proof_key=registrations.proof_key)`;
+    const [result] = await env.DB.batch([
+      statement(env, `UPDATE registrations SET status='confirmed', mail_state='pending', mail_started_at=NULL, mail_sent_at=NULL, review_note=NULL, approved_at=?, updated_at=? WHERE id=? AND status='review' AND email_verified=1 AND proof_key=? AND coalesce(submitted_at, -1)=coalesce(?, -1) AND proof_key IN (SELECT proof_key FROM registration_proofs) AND NOT ${usedReference} AND NOT ${usedProof}`, now, now, id, target.proof_key, target.submitted_at),
+    ], { paymentReview: true });
     if (!result.meta.changes) {
-      const checks = await statement(env, `SELECT ${usedReference} AS used_utr, ${usedProof} AS used_proof, proof_key IN (SELECT proof_key FROM registration_proofs) AS stored_proof FROM registrations WHERE id=? AND status='review' AND proof_key=? AND submitted_at IS ?`, id, target.proof_key, target.submitted_at).first();
+      const checks = await statement(env, `SELECT ${usedReference} AS used_utr, ${usedProof} AS used_proof, proof_key IN (SELECT proof_key FROM registration_proofs) AS stored_proof FROM registrations WHERE id=? AND status='review' AND proof_key=? AND coalesce(submitted_at, -1)=coalesce(?, -1)`, id, target.proof_key, target.submitted_at).first();
       if (checks?.used_utr) throw new HttpError(409, 'This UTR is already confirmed for another registration. Check the payment and request updated proof.');
       if (checks?.used_proof) throw new HttpError(409, 'This screenshot is already confirmed for another registration. Check the payment and request updated proof.');
       if (checks && !checks.stored_proof) throw new HttpError(409, 'The screenshot is unavailable. Request a new screenshot before approving.');
@@ -187,7 +193,7 @@ export async function admin(request, env, path) {
           ) AS email_rank
         FROM (
           SELECT *, coalesce(nullif(lower(trim(email)), ''), id) AS email_key FROM registrations
-        )
+        ) AS normalized
       )
       SELECT ${exportColumns} FROM ranked WHERE email_rank = 1 ORDER BY created_at DESC, id DESC
     `).all();
