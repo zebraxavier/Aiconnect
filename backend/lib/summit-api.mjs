@@ -9,12 +9,7 @@ const cookieAge = 30 * 24 * 60 * 60;
 const hour = 3_600_000;
 const interests = new Set(['AI & Data Science', 'Software Development', 'Cybersecurity', 'Design & Product', 'Entrepreneurship', 'Robotics & Engineering', 'Other']);
 
-function isDemo(env) {
-  return env.DEMO_MODE === '1' && typeof env.DEMO_OUTBOX === 'function';
-}
-
 export function settings(env) {
-  if (isDemo(env)) return { demo: true, fee: `₹${eventInfo(env).amount}`, payee: 'Exploring Agentic AI demo', qr: '/demo-qr.png', upiId: '', upiLink: '' };
   const amount = eventInfo(env).amount;
   const customQr = String(env.PAYMENT_QR_URL || '').trim();
   const rawQr = customQr || env.BUNDLED_PAYMENT_QR || '';
@@ -24,7 +19,7 @@ export function settings(env) {
   const rawUpi = customQr ? String(env.PAYMENT_UPI_ID || '').trim() : '';
   const upiId = qr && /^[\w.-]{2,256}@[a-z][a-z0-9.-]{1,63}$/i.test(rawUpi) ? rawUpi : '';
   const upiLink = upiId ? `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payee)}&am=${Number(amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent('Exploring Agentic AI pass')}` : '';
-  return { demo: false, fee, payee: qr ? payee : '', qr, upiId, upiLink };
+  return { fee, payee: qr ? payee : '', qr, upiId, upiLink };
 }
 
 function eventDetails(env) {
@@ -34,7 +29,7 @@ function eventDetails(env) {
 
 function visibleSettings(env, row) {
   const payment = settings(env);
-  return row?.email_verified ? payment : { fee: payment.fee, demo: payment.demo };
+  return row?.email_verified ? payment : { fee: payment.fee };
 }
 
 function token() {
@@ -119,8 +114,7 @@ async function saveDetails(request, env, previous, sessionToken) {
 
 async function sendCode(request, env, row) {
   if (row.email_verified) return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row) });
-  const demo = isDemo(env);
-  if (!env.APP_SECRET || env.APP_SECRET.length < 32 || (!demo && !emailReady(env))) throw new HttpError(503, 'Email verification is pending setup. Your details are saved.');
+  if (!env.APP_SECRET || env.APP_SECRET.length < 32 || !emailReady(env)) throw new HttpError(503, 'Email verification is pending setup. Your details are saved.');
   const destination = row.email;
   const now = Date.now();
   const previous = await statement(env, "SELECT sent_at FROM verification_codes WHERE registration_id=? AND channel='email'", row.id).first();
@@ -139,7 +133,7 @@ async function sendCode(request, env, row) {
   const code = makeCode();
   try {
     const proof = await signature(env.APP_SECRET, `otp:${row.id}:email:${destination}:${now}:${code}`);
-    if (!demo) await sendEmail(env, { to: destination, subject: 'Your Exploring Agentic AI verification code', text: `Your Exploring Agentic AI verification code is ${code}. It expires in 10 minutes.`, idempotencyKey: `summit-otp-${row.id}-${now}` });
+    await sendEmail(env, { to: destination, subject: 'Your Exploring Agentic AI verification code', text: `Your Exploring Agentic AI verification code is ${code}. It expires in 10 minutes.`, idempotencyKey: `summit-otp-${row.id}-${now}` });
     await statement(env, "UPDATE verification_codes SET proof=? WHERE registration_id=? AND channel='email' AND sent_at=?", proof, row.id, now).run();
   } catch {
     await statement(env, "DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND sent_at=? AND proof=''", row.id, now).run();
@@ -148,7 +142,7 @@ async function sendCode(request, env, row) {
   const updated = await statement(env, 'SELECT * FROM registrations WHERE id=?', row.id).first();
   if (!updated) throw new HttpError(409, 'This registration is no longer available. Start a new registration.');
   if (updated.email !== destination) throw new HttpError(409, 'Your email address changed. Request a new code.');
-  return json({ registration: await publicRecord(env, updated), ...(demo ? { demoCode: code } : {}) });
+  return json({ registration: await publicRecord(env, updated) });
 }
 
 async function checkCode(request, env, row) {

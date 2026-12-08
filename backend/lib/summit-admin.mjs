@@ -6,7 +6,6 @@ import { indexExistingProofs, removeStoredFiles } from './summit-payment.mjs';
 
 const adminCookie = 'summit_admin';
 const duration = 8 * 60 * 60;
-export const defaultDemoOrganizerPassword = 'summit-demo-2026';
 export const organizerPasswordMinLength = 10;
 const interests = new Set(['AI & Data Science', 'Software Development', 'Cybersecurity', 'Robotics & Engineering', 'Design & Product', 'Entrepreneurship', 'Other']);
 const statuses = new Set(['unpaid', 'review', 'needs_update', 'confirmed']);
@@ -44,10 +43,6 @@ async function deleteRegistration(env, id) {
     statements.push(statement(env, 'SELECT id FROM registrations WHERE id=? FOR UPDATE', id));
   }
   statements.push(insertOnce(env, 'pending_registration_file_deletions', 'file_key', `(file_key, registration_id) SELECT proof_key, id FROM registrations WHERE ${eligible} AND proof_key IS NOT NULL`, id, cutoff));
-  if (env.DEMO_MODE === '1' && env.DEMO_OUTBOX) {
-    statements.push(statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT 'outbox/summit-confirmation-' || id || '.json', id FROM registrations WHERE ${eligible}`, id, cutoff));
-    statements.push(statement(env, `INSERT OR IGNORE INTO pending_registration_file_deletions (file_key, registration_id) SELECT 'outbox/summit-proof-update-' || id || '.json', id FROM registrations WHERE ${eligible}`, id, cutoff));
-  }
   statements.push(statement(env, `DELETE FROM registrations WHERE ${eligible}`, id, cutoff));
   const results = await env.DB.batch(statements, { paymentReview: true });
   if (!results.at(-1).meta.changes && await statement(env, 'SELECT id FROM registrations WHERE id=?', id).first()) {

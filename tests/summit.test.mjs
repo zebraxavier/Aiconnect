@@ -1,7 +1,7 @@
-// End-to-end checks against the real standalone server in demo mode, using a temporary data folder.
+// End-to-end checks against the standalone server with isolated storage and simulated email delivery.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -13,13 +13,17 @@ import { dailyReportSettings, runDailyReports } from '../backend/lib/summit-dail
 import { openStorage, productionDatabase } from '../backend/storage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const demoPassword = 'test-demo!';
+const organizerPassword = 'test-organizer!';
 let data;
+let mailPath;
+let rejectMailFile;
 let server;
 let base;
 
 before(async () => {
   data = await mkdtemp(join(tmpdir(), 'summit-test-'));
+  mailPath = join(data, 'mail.jsonl');
+  rejectMailFile = join(data, 'reject-mail');
   const legacyMigrations = join(data, 'legacy-migrations');
   await mkdir(legacyMigrations);
   const firstMigration = '0000_summit_registration.sql';
@@ -33,8 +37,14 @@ before(async () => {
   } finally {
     sqlite.close();
   }
-  server = spawn(process.execPath, ['backend/server.mjs', '--demo'], {
-    cwd: root, env: { ...process.env, SUMMIT_PORT: '0', SUMMIT_DEMO_DATA_DIR: data, SUMMIT_DEMO_ADMIN_PASSWORD: demoPassword, EVENT_DATE: '12 March 2027', EVENT_VENUE: 'Test Hall' },
+  server = spawn(process.execPath, ['--import', './tests/capture-resend.mjs', 'backend/server.mjs'], {
+    cwd: root, env: {
+      ...process.env, SUMMIT_PORT: '0', SUMMIT_DATA_DIR: data, SUMMIT_OTP_IP_LIMIT: '60',
+      ADMIN_PASSWORD: organizerPassword, APP_SECRET: 'isolated-secret-for-standalone-tests',
+      SMTP_HOST: '', RESEND_API_KEY: 'mock-mail-key', MAIL_FROM: 'Workshop <workshop@example.test>',
+      PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150', EVENT_DATE: '12 March 2027', EVENT_VENUE: 'Test Hall',
+      TEST_MAIL_PATH: mailPath, TEST_MAIL_REJECT_FILE: rejectMailFile, TEST_CONFIRMATION_GATE: '',
+    },
   });
   base = await new Promise((resolve, reject) => {
     server.stdout.on('data', chunk => {
@@ -76,9 +86,29 @@ function proofForm(bytes = png, type = 'image/png', reference = '123456789010') 
   return form;
 }
 
+async function sentEmail(key) {
+  const messages = (await readFile(mailPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  const message = messages.findLast(item => item.idempotencyKey.startsWith(key));
+  assert.ok(message, `Expected an email for ${key}`);
+  return message;
+}
+
+async function sendVerification(visit) {
+  const response = await visit('/api/summit/otp/email/send', { body: {} });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(Object.keys(result), ['registration']);
+  const { registration } = result;
+  const message = await sentEmail(`summit-otp-${registration.id}-`);
+  assert.deepEqual(message.to, [registration.email]);
+  const code = message.text.match(/code is (\d{6})\./)?.[1];
+  assert.ok(code);
+  return { registration, code };
+}
+
 async function verifyEmail(visit) {
-  const { demoCode } = await (await visit('/api/summit/otp/email/send', { body: {} })).json();
-  return (await visit('/api/summit/otp/email/verify', { body: { code: demoCode } })).json();
+  const { code } = await sendVerification(visit);
+  return (await visit('/api/summit/otp/email/verify', { body: { code } })).json();
 }
 
 async function payReady(details = student) {
@@ -91,7 +121,7 @@ async function payReady(details = student) {
 
 async function organizer() {
   const visit = browser();
-  assert.equal((await visit('/api/summit/admin/session', { body: { password: demoPassword } })).status, 200);
+  assert.equal((await visit('/api/summit/admin/session', { body: { password: organizerPassword } })).status, 200);
   return visit;
 }
 
@@ -139,7 +169,7 @@ test('live payment settings default to the bundled college QR', async () => {
   const asset = await readFile(new URL('../backend/assets/payment-qr.png', import.meta.url));
   const qr = `data:image/png;base64,${asset.toString('base64')}`;
   const env = { BUNDLED_PAYMENT_QR: qr };
-  assert.deepEqual(settings(env), { demo: false, fee: '₹150', payee: 'KGISL IIM', qr, upiId: '', upiLink: '' });
+  assert.deepEqual(settings(env), { fee: '₹150', payee: 'KGISL IIM', qr, upiId: '', upiLink: '' });
   const custom = settings({ ...env, PAYMENT_QR_URL: 'https://example.com/qr.png', PAYMENT_PAYEE: 'Other payee' });
   assert.equal(custom.qr, 'https://example.com/qr.png');
   assert.equal(custom.payee, 'Other payee');
@@ -156,15 +186,14 @@ test('email verification saves the mobile number and unlocks payment by itself',
   assert.equal((await visit('/api/summit/otp/phone/verify', { body: { code: '123456' } })).status, 404);
   assert.equal((await visit('/api/summit/proof', { body: proofForm() })).status, 403);
   assert.equal((await visit('/api/summit/defer', { body: {} })).status, 403);
-  const sent = await (await visit('/api/summit/otp/email/send', { body: {} })).json();
+  const sent = await sendVerification(visit);
   assert.ok(sent.registration.emailResendIn > 40_000 && sent.registration.emailResendIn <= 45_000);
   assert.equal((await visit('/api/summit/otp/email/send', { body: {} })).status, 429);
-  const wrong = sent.demoCode === '000000' ? '111111' : '000000';
+  const wrong = sent.code === '000000' ? '111111' : '000000';
   assert.equal((await visit('/api/summit/otp/email/verify', { body: { code: wrong } })).status, 400);
-  const first = await (await visit('/api/summit/otp/email/verify', { body: { code: sent.demoCode } })).json();
+  const first = await (await visit('/api/summit/otp/email/verify', { body: { code: sent.code } })).json();
   assert.equal(first.registration.emailVerified, true);
-  assert.equal(first.settings.qr, '/demo-qr.png');
-  assert.equal((await visit(first.settings.qr)).headers.get('Content-Type'), 'image/png');
+  assert.match(first.settings.qr, /^data:image\/png;base64,/);
 
   const changedPhone = await (await visit('/api/summit/registration', { body: { ...record, phone: '9876500009' } })).json();
   assert.equal(changedPhone.registration.phone, '+919876500009');
@@ -211,11 +240,11 @@ test('one email can be registered once, even across simultaneous browser session
   const other = [first, second][1 - savedIndex];
   const draft = { ...details, email: 'draft-with-code@example.com' };
   assert.equal((await other(path, { body: draft })).status, 200);
-  const { demoCode } = await (await other('/api/summit/otp/email/send', { body: {} })).json();
+  const { code } = await sendVerification(other);
   const correction = await other(path, { body: details });
   assert.equal(correction.status, 409);
   assert.deepEqual(await correction.json(), message);
-  const verifiedDraft = await other('/api/summit/otp/email/verify', { body: { code: demoCode } });
+  const verifiedDraft = await other('/api/summit/otp/email/verify', { body: { code } });
   assert.equal((await verifiedDraft.json()).registration.email, draft.email);
 
   const duplicateLegacy = await browser()(path, { body: { ...details, email: 'legacy@example.com' } });
@@ -239,17 +268,16 @@ test('pay later, proof, replacement request, approval, email and export', async 
   assert.equal((await admin(`/api/summit/admin/${registration.id}/proof`)).headers.get('Content-Type'), 'image/png');
   const search = await (await admin('/api/summit/admin/list?q=123456789010')).json();
   assert.deepEqual(search.registrations.map(row => row.id), [registration.id]);
-  const requestMailPath = join(data, 'outbox', `summit-proof-update-${registration.id}.json`);
-  await mkdir(requestMailPath);
-  const requested = (await review({ action: 'request_update', note: 'Blurred' })).registration;
+  await writeFile(rejectMailFile, '');
+  const { registration: requested } = await review({ action: 'request_update', note: 'Blurred' })
+    .finally(() => rm(rejectMailFile));
   assert.equal(requested.status, 'needs_update');
   assert.equal(requested.mail_state, 'failed');
   assert.equal((await (await visit('/api/summit/registration')).json()).registration.reviewNote, 'Blurred');
-  await rmdir(requestMailPath);
   const retried = (await review({ action: 'retry_email' })).registration;
   assert.equal(retried.mail_state, 'sent');
-  const requestMail = JSON.parse(await readFile(requestMailPath, 'utf8'));
-  assert.equal(requestMail.to, student.email);
+  const requestMail = await sentEmail(`summit-proof-update-${registration.id}-`);
+  assert.deepEqual(requestMail.to, [student.email]);
   assert.match(requestMail.text, /Reason: Blurred/);
   assert.ok(requestMail.text.includes(registration.id));
   assert.equal((await review({ action: 'retry_email' })).registration.mail_sent_at, retried.mail_sent_at);
@@ -273,8 +301,8 @@ test('pay later, proof, replacement request, approval, email and export', async 
   assert.equal(approved.registration.status, 'confirmed');
   assert.equal(approved.registration.mail_state, 'sent');
 
-  const mail = JSON.parse(await readFile(join(data, 'outbox', `summit-confirmation-${registration.id}.json`), 'utf8'));
-  assert.equal(mail.to, student.email);
+  const mail = await sentEmail(`summit-confirmation-${registration.id}`);
+  assert.deepEqual(mail.to, [student.email]);
   assert.match(mail.text, /Payment amount: ₹150\nUPI transaction reference \(UTR\): 123456789010\n/);
   assert.match(mail.text, /Date: 12 March 2027\nTime: 10:00 AM – 4:30 PM\nVenue: Test Hall\n/);
   const workbook = new Uint8Array(await (await admin('/api/summit/admin/export')).arrayBuffer());
@@ -542,11 +570,7 @@ test('only the organizer can delete a registration and its stored payment files'
   const approval = await admin(`${path}/review`, { body: { action: 'approve' } });
   assert.equal((await approval.json()).registration.mail_state, 'sent');
   const proofs = join(data, 'payment-proofs', registration.id);
-  const mail = `summit-confirmation-${registration.id}.json`;
-  const requestMail = `summit-proof-update-${registration.id}.json`;
   assert.equal((await readdir(proofs)).length, 1);
-  assert.ok((await readdir(join(data, 'outbox'))).includes(mail));
-  assert.ok((await readdir(join(data, 'outbox'))).includes(requestMail));
 
   assert.equal((await visit(path, { method: 'DELETE' })).status, 401);
   assert.equal((await admin(path, { method: 'DELETE', headers: { Origin: 'https://example.test' } })).status, 403);
@@ -556,8 +580,6 @@ test('only the organizer can delete a registration and its stored payment files'
   assert.equal((await (await visit('/api/summit/registration')).json()).registration, null);
   assert.equal((await (await admin(`/api/summit/admin/list?q=${registration.id}`)).json()).total, 0);
   assert.deepEqual(await readdir(proofs), []);
-  assert.ok(!(await readdir(join(data, 'outbox'))).includes(mail));
-  assert.ok(!(await readdir(join(data, 'outbox'))).includes(requestMail));
   assert.deepEqual(await (await admin(path, { method: 'DELETE' })).json(), { deleted: true, cleanupPending: false });
 });
 

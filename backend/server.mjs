@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
-import { defaultDemoOrganizerPassword, organizerEnabled, organizerPasswordMinLength } from './lib/summit-admin.mjs';
+import { organizerPasswordMinLength } from './lib/summit-admin.mjs';
 import { handleSummit, settings } from './lib/summit-api.mjs';
 import { dailyReportSettings, runDailyReports, startDailyReports } from './lib/summit-daily-reports.mjs';
 import { notFound, organizerPage, organizerSignInPage, publicPage } from './lib/summit-pages.mjs';
@@ -14,13 +14,12 @@ import { emailReady } from './lib/summit-providers.mjs';
 import { openStorage, productionDatabase } from './storage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const demo = process.argv.includes('--demo');
 const production = process.argv.includes('--production');
 const cpanel = process.argv.includes('--cpanel');
 const checkConfig = process.argv.includes('--check-config');
 const reportsOnce = process.argv.includes('--reports-once');
 const passenger = cpanel && Boolean(globalThis.PhusionPassenger);
-if (demo && production) throw new Error('Choose either demo or production mode.');
+if (process.argv.includes('--demo')) throw new Error('Demo mode has been removed. Use npm start for standalone hosting or app.cjs for cPanel.');
 if ((checkConfig || reportsOnce) && !production) throw new Error('Use production mode to check deployment settings or run daily reports.');
 try {
   process.loadEnvFile(resolve(root, '.env'));
@@ -48,14 +47,14 @@ if (!Number.isInteger(otpIpLimit) || otpIpLimit < 1 || otpIpLimit > 500) configE
 if (production) {
   if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) configErrors.push('APP_SECRET must be at least 32 characters in production.');
   const password = process.env.ADMIN_PASSWORD;
-  if (!password || password.length < organizerPasswordMinLength || password.length > 256 || password === defaultDemoOrganizerPassword || password === process.env.SUMMIT_DEMO_ADMIN_PASSWORD) {
+  if (!password || password.length < organizerPasswordMinLength || password.length > 256 || password === 'summit-demo-2026') {
     configErrors.push(`Set a unique ADMIN_PASSWORD of ${organizerPasswordMinLength} to 256 characters in production.`);
   }
   process.env.NODE_ENV = 'production';
   process.umask(0o077);
 }
 
-const useSmtp = !demo && Boolean(process.env.SMTP_HOST?.trim());
+const useSmtp = Boolean(process.env.SMTP_HOST?.trim());
 let smtpSend;
 if (useSmtp) {
   if (process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim()) {
@@ -74,18 +73,16 @@ function productionOrigin() {
   return url;
 }
 
-const data = production
-  ? resolve(root, process.env.SUMMIT_DATA_DIR || '.summit-data/production')
-  : resolve(root, (demo && process.env.SUMMIT_DEMO_DATA_DIR) || `.summit-data/${demo ? 'demo' : 'local'}`);
+const data = resolve(root, process.env.SUMMIT_DATA_DIR || (production ? '.summit-data/production' : '.summit-data/local'));
 const publicDir = resolve(root, 'frontend/public');
 const publicRelativeData = relative(publicDir, data);
 if (publicRelativeData === '' || (!isAbsolute(publicRelativeData) && publicRelativeData !== '..' && !publicRelativeData.startsWith(`..${sep}`))) {
   configErrors.push('SUMMIT_DATA_DIR must be outside the public frontend directory.');
 }
-const paymentQr = demo ? '' : await readFile(new URL('./assets/payment-qr.png', import.meta.url), 'base64');
+const paymentQr = await readFile(new URL('./assets/payment-qr.png', import.meta.url), 'base64');
 const env = {
   ...process.env, SMTP_SEND: smtpSend, OTP_IP_LIMIT: otpIpLimit,
-  BUNDLED_PAYMENT_QR: paymentQr && `data:image/png;base64,${paymentQr}`,
+  BUNDLED_PAYMENT_QR: `data:image/png;base64,${paymentQr}`,
 };
 const dailyReports = production ? readSetting(() => dailyReportSettings(env)) : null;
 if (production) {
@@ -111,23 +108,6 @@ if (reportsOnce) {
   }
   process.exit(0);
 }
-if (demo) {
-  const outbox = resolve(data, 'outbox');
-  await mkdir(outbox, { recursive: true });
-  Object.assign(env, {
-    DEMO_MODE: '1', ADMIN_PASSWORD: process.env.SUMMIT_DEMO_ADMIN_PASSWORD || defaultDemoOrganizerPassword,
-    APP_SECRET: `local-demo-only-${crypto.randomUUID()}`,
-    async DEMO_OUTBOX(message) {
-      // Keep only the most recent screenshot request per demo registration.
-      const proofRequest = /^summit-proof-update-(GS-[A-F0-9]{12})-\d+$/.exec(message.idempotencyKey);
-      const file = proofRequest ? `summit-proof-update-${proofRequest[1]}.json` : `${message.idempotencyKey}.json`;
-      await writeFile(resolve(outbox, file), JSON.stringify(message, null, 2), { flag: proofRequest ? 'w' : 'wx' })
-        .catch(error => { if (error.code !== 'EEXIST') throw error; });
-    },
-  });
-  if (!organizerEnabled(env)) throw new Error(`SUMMIT_DEMO_ADMIN_PASSWORD must be ${organizerPasswordMinLength} to 256 characters.`);
-}
-
 const pageNames = ['landing', 'registration', 'organizer', 'organizer-sign-in', 'not-found'];
 const pages = Object.fromEntries(await Promise.all(pageNames.map(async name => [
   name, await readFile(new URL(`../frontend/build/${name}.html`, import.meta.url), 'utf8'),
@@ -187,9 +167,6 @@ app.get('/', publicPage(pages.landing));
 app.get('/register', publicPage(pages.registration));
 app.get('/admin', endpoint(request => organizerPage(request, env, pages.organizer)));
 app.get('/organizer/sign-in', endpoint(request => organizerSignInPage(request, env, pages['organizer-sign-in'])));
-app.get('/demo-qr.png', demo
-  ? (incoming, outgoing) => outgoing.sendFile(fileURLToPath(new URL('./assets/demo-qr.png', import.meta.url)))
-  : endpoint(request => notFound(request, pages['not-found'])));
 app.use(express.static(publicDir, {
   index: false,
   redirect: false,
@@ -210,7 +187,7 @@ let stopReports = async () => {};
 server.listen(port, host, () => {
   const address = server.address();
   const listener = typeof address === 'string' ? 'Passenger' : `${host}:${address.port}`;
-  console.log(`Exploring Agentic AI ${production ? 'production' : demo ? 'demo' : 'local'} listening on ${listener} (${db.dialect})`);
+  console.log(`Exploring Agentic AI ${production ? 'production' : 'local'} listening on ${listener} (${db.dialect})`);
   if (dailyReports) {
     stopReports = startDailyReports(env, dailyReports);
     console.log(`Daily workshop reports scheduled for ${dailyReports.time} IST.`);

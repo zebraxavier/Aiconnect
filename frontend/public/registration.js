@@ -125,9 +125,9 @@ function renderPayment() {
   saveQr.hidden = !settings.qr;
   if (settings.qr) saveQr.href = settings.qr;
   $('#payee').textContent = settings.payee ? `Pay to ${settings.payee}` : '';
-  $('#payment-help').textContent = settings.demo
-    ? 'Demo QR only. Use a sample screenshot and a sample UTR, such as 123456789012.'
-    : settings.qr ? `Pay ${settings.fee} and check the payee name in your UPI app before you confirm.` : 'The payment QR is not ready yet. Your registration is saved, so you can return later.';
+  $('#payment-help').textContent = settings.qr
+    ? `Pay ${settings.fee} and check the payee name in your UPI app before you confirm.`
+    : 'The payment QR is not ready yet. Your registration is saved, so you can return later.';
   $('#upi-row').hidden = !settings.upiId;
   $('#upi-id').textContent = settings.upiId || '';
   const upi = $('#open-upi');
@@ -296,7 +296,7 @@ sendOtp.addEventListener('click', () => {
     rememberRegistration(data);
     if (!matchesEmail() || registration.emailVerified) return;
     emailCode.value = '';
-    emailNote.textContent = data.demoCode ? `Demo code: ${data.demoCode}` : 'We emailed your verification code. It expires in 10 minutes.';
+    emailNote.textContent = 'We emailed your verification code. It expires in 10 minutes.';
     emailNote.hidden = false;
     renderEmailControls();
     emailCode.focus();

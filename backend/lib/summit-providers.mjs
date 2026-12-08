@@ -31,10 +31,6 @@ export function emailReady(env) {
 }
 
 export async function sendEmail(env, { to, subject, text, idempotencyKey, attachments }) {
-  if (env.DEMO_MODE === '1' && typeof env.DEMO_OUTBOX === 'function') {
-    await env.DEMO_OUTBOX({ to, subject, text, idempotencyKey, attachments });
-    return;
-  }
   if (typeof env.SMTP_SEND === 'function') {
     await env.SMTP_SEND({ to, subject, text, attachments, idempotencyKey });
     return;

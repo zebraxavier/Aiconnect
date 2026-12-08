@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import sharp from 'sharp';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const domain = 'workshop.example.test';
@@ -24,11 +25,10 @@ const config = {
   SUMMIT_DB_DRIVER: 'sqlite', DB_HOST: '', DB_PORT: '', DB_NAME: '', DB_USER: '', DB_PASSWORD: '', DB_TLS: '', DB_TLS_CA_FILE: '',
   APP_SECRET: 'isolated-app-secret-for-production-tests',
   ADMIN_PASSWORD: password,
-  SUMMIT_DEMO_ADMIN_PASSWORD: '',
   SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '',
   SUMMIT_DAILY_REPORT_RECIPIENTS: '',
   MAIL_FROM: 'Workshop <workshop@example.test>', RESEND_API_KEY: 'mock-mail-key',
-  DEMO_MODE: '', PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150',
+  PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150',
 };
 
 test('production catches invalid settings before starting', () => {
@@ -50,11 +50,20 @@ test('production catches invalid settings before starting', () => {
   }
 });
 
+test('the obsolete demo startup flag exits before serving traffic', () => {
+  const child = spawnSync(process.execPath, ['backend/server.mjs', '--demo'], {
+    cwd: root, env: config, encoding: 'utf8', timeout: 5_000,
+  });
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /Demo mode has been removed/);
+  assert.doesNotMatch(child.stdout, /listening/);
+});
+
 test('cPanel config check reports multiple errors and never needs a database connection', () => {
   const check = overrides => spawnSync(process.execPath, ['app.cjs', '--check-config'], {
     cwd: root, env: { ...config, SUMMIT_DB_DRIVER: 'mysql', DB_PORT: '1', ...overrides }, encoding: 'utf8', timeout: 5_000,
   });
-  const invalid = check({ SUMMIT_PUBLIC_ORIGIN: '', SUMMIT_DEMO_ADMIN_PASSWORD: password, SMTP_HOST: 'smtp.example.test' });
+  const invalid = check({ SUMMIT_PUBLIC_ORIGIN: '', ADMIN_PASSWORD: 'short', SMTP_HOST: 'smtp.example.test' });
   assert.equal(invalid.status, 1);
   for (const key of ['SUMMIT_PUBLIC_ORIGIN', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'ADMIN_PASSWORD', 'SMTP_USER', 'SMTP_PASSWORD']) {
     assert.ok(invalid.stderr.includes(key));
@@ -116,28 +125,11 @@ test('production keeps data private and completes workshop registration and both
   const data = await mkdtemp(join(tmpdir(), 'workshop-production-'));
   const mailPath = join(data, 'mail.jsonl');
   const confirmationGate = join(data, 'confirmation-release');
-  const child = spawn(process.execPath, ['--input-type=module', '-', '--production'], {
-    cwd: root, env: { ...config, ...database, SUMMIT_DATA_DIR: data, TEST_MAIL_PATH: mailPath, TEST_CONFIRMATION_GATE: confirmationGate }, stdio: ['pipe', 'pipe', 'pipe'],
+  const entryPoint = mysql ? ['app.cjs'] : ['backend/server.mjs', '--production'];
+  const child = spawn(process.execPath, ['--import', './tests/capture-resend.mjs', ...entryPoint], {
+    cwd: root, env: { ...config, ...database, SUMMIT_DATA_DIR: data, TEST_MAIL_PATH: mailPath, TEST_MAIL_REJECT_FILE: '', TEST_CONFIRMATION_GATE: confirmationGate }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const stopped = once(child, 'exit');
-  child.stdin.end(`
-    import assert from 'node:assert/strict';
-    import { appendFile } from 'node:fs/promises';
-    import { existsSync } from 'node:fs';
-    import { setTimeout as delay } from 'node:timers/promises';
-    globalThis.fetch = async (url, options) => {
-      assert.equal(url, 'https://api.resend.com/emails');
-      assert.equal(options.headers.Authorization, 'Bearer mock-mail-key');
-      await appendFile(process.env.TEST_MAIL_PATH, options.body + '\\n');
-      if (options.headers['Idempotency-Key'].startsWith('summit-confirmation-')) {
-        const deadline = Date.now() + 5_000;
-        while (!existsSync(process.env.TEST_CONFIRMATION_GATE) && Date.now() < deadline) await delay(20);
-        assert.ok(existsSync(process.env.TEST_CONFIRMATION_GATE), 'Confirmation email gate timed out');
-      }
-      return Response.json({ id: 'test-email' });
-    };
-    await import(${JSON.stringify(mysql ? './app.cjs' : './backend/server.mjs')});
-  `);
   try {
     const port = await new Promise((resolve, reject) => {
       let stderr = '';
@@ -179,6 +171,10 @@ test('production keeps data private and completes workshop registration and both
     assert.equal((await student('/.env')).status, 404);
     assert.equal((await student('/payment-qr.png')).status, 404);
     assert.equal((await student('/demo-qr.png')).status, 404);
+    const registrationScript = await student('/registration.js');
+    assert.equal(registrationScript.status, 200);
+    assert.match(registrationScript.text, /We emailed your verification code/);
+    assert.doesNotMatch(registrationScript.text, /demoCode|Demo code|Demo QR/);
     const empty = await student('/api/summit/registration');
     assert.equal(empty.headers['cache-control'], 'no-store');
     assert.match(empty.headers['set-cookie'][0], /; HttpOnly; SameSite=Lax; Secure/);
@@ -200,7 +196,7 @@ test('production keeps data private and completes workshop registration and both
     const verified = await post(student, '/api/summit/otp/email/verify', { code });
     assert.match(JSON.parse(verified.text).settings.qr, /^data:image\/png;base64,/);
 
-    const receipt = await readFile(join(root, 'backend/assets/demo-qr.png'));
+    const receipt = await sharp({ create: { width: 300, height: 440, channels: 3, background: '#713aba' } }).png().toBuffer();
     const upload = async () => {
       const form = new FormData();
       form.set('proof', new File([receipt], 'receipt.png', { type: 'image/png' }));

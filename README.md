@@ -22,7 +22,7 @@ You need Node.js 24 or newer.
 
 ```powershell
 npm.cmd ci --omit=dev
-npm.cmd run demo
+npm.cmd run local
 ```
 
 | Page | Address |
@@ -31,7 +31,7 @@ npm.cmd run demo
 | Student registration | http://127.0.0.1:3000/register |
 | Organizer sign-in | http://127.0.0.1:3000/organizer/sign-in |
 
-The default demo organizer password is `summit-demo-2026`. Set `SUMMIT_DEMO_ADMIN_PASSWORD` privately to override it. Verification codes appear on screen, and the demo QR cannot take money. Use any PNG, JPG or WebP as a sample screenshot. Confirmation emails are written to `.summit-data/demo/outbox/`.
+Copy `.env.example` to a private `.env` and set `APP_SECRET`, `ADMIN_PASSWORD` and SMTP or Resend credentials to try registration. Local registration sends real verification emails and uses the college payment QR.
 
 ## How it works
 
@@ -152,7 +152,6 @@ Completed on 30 November 2026 in two rounds. Round one replaced the design. Roun
 - The organizer list accepts an `interest` filter and returns a count per track. The review filter sorts oldest first.
 - Registration responses include the remaining resend time.
 - New optional settings: `PAYMENT_UPI_ID`, `EVENT_DATE`, `EVENT_TIME`, `EVENT_VENUE`, `EVENT_CONTACT`.
-- `SUMMIT_DEMO_DATA_DIR` moves demo data to another folder. The tests use it.
 - The React and Express migration preserves the existing SQLite database and stored screenshots.
 
 ## Settings
@@ -166,7 +165,6 @@ Copy [the template](.env.example) to `.env` on the server and keep it private.
 | `SUMMIT_PUBLIC_ORIGIN` | Production | Public HTTPS address |
 | `APP_SECRET` | Yes | Random secret, at least 32 characters |
 | `ADMIN_PASSWORD` | Yes | Organizer password for local and production, 10 to 256 characters |
-| `SUMMIT_DEMO_ADMIN_PASSWORD` | Optional | Demo organizer password, 10 to 256 characters |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | For SMTP | Email codes and confirmations with Nodemailer |
 | `RESEND_API_KEY`, `MAIL_FROM` | For Resend | Email codes and confirmations when `SMTP_HOST` is blank |
 | `PAYMENT_PAYEE`, `PAYMENT_QR_URL` | Optional | Override the bundled KGISL IIM QR and payee. Use an HTTPS or base64 image |
@@ -271,7 +269,7 @@ Open `/organizer/sign-in` on the same public domain used for registration.
 | Files | Responsibility |
 | --- | --- |
 | `frontend/pages/` | React components for the five pages |
-| `frontend/public/` | Browser scripts, styles, fonts, logos and demo QR |
+| `frontend/public/` | Browser scripts, styles, fonts and logos |
 | `frontend/build.mjs` | Builds the React pages for Express |
 | `backend/server.mjs` | Express routes and application startup |
 | `backend/lib/` | OTP, registration, payment proof, organizer actions, email and Excel |
@@ -279,7 +277,7 @@ Open `/organizer/sign-in` on the same public domain used for registration.
 | `backend/migrations/` | SQLite schema migrations |
 | `backend/mysql/schema.sql` | Initial MySQL and MariaDB tables |
 | `backend/assets/payment-qr.png` | Bundled payment QR |
-| `tests/` | Demo and production integration tests |
+| `tests/` | Standalone and production integration tests |
 
 ## Checks
 
@@ -287,7 +285,7 @@ Open `/organizer/sign-in` on the same public domain used for registration.
 
 To run the production and report integration tests on MySQL or MariaDB, set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the test shell and run `npm run check` with `SUMMIT_TEST_MYSQL=1`. Use a fresh disposable database for each run because the report tests write fixtures.
 
-Run `npm run check` with development dependencies installed. It checks the source, builds the frontend, and runs the demo and production flows against temporary SQLite databases. The production test uses simulated email delivery and verifies secure cookies, organizer access, proof submission, replacement requests and approval.
+Run `npm run check` with development dependencies installed. It checks the source, builds the frontend, and runs the standalone and production flows against temporary SQLite databases with simulated email delivery. The production test verifies secure cookies, organizer access, proof submission, replacement requests and approval.
 
 ## Before launch
 
