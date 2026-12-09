@@ -9,7 +9,7 @@ const duration = 8 * 60 * 60;
 export const organizerPasswordMinLength = 10;
 const interests = new Set(['AI & Data Science', 'Software Development', 'Cybersecurity', 'Robotics & Engineering', 'Design & Product', 'Entrepreneurship', 'Other']);
 const statuses = new Set(['unpaid', 'review', 'needs_update', 'confirmed']);
-const columns = 'id, name, college, degree, interest, address, email, phone, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
+const columns = 'id, name, college, department, degree, interest, address, email, phone, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
 
 export function organizerEnabled(env) {
   return env.ADMIN_PASSWORD?.length >= organizerPasswordMinLength && env.ADMIN_PASSWORD.length <= 256 && env.APP_SECRET?.length >= 32;
@@ -69,7 +69,7 @@ async function list(request, env) {
     values.push(interest);
   }
   if (search) {
-    filter.push("instr(lower(concat_ws('\x1f', name, college, email, phone, id, payment_reference)), lower(?)) > 0");
+    filter.push("instr(lower(concat_ws('\x1f', name, college, department, email, phone, id, payment_reference)), lower(?)) > 0");
     values.push(search);
   }
   const where = filter.length ? ` WHERE ${filter.join(' AND ')}` : '';
@@ -177,7 +177,7 @@ export async function admin(request, env, path) {
   if (path === '/admin/session' && method === 'DELETE') return json({ authenticated: false }, 200, { 'Set-Cookie': cookie(request, adminCookie, '', 0) });
   if (path === '/admin/list' && method === 'GET') return list(request, env);
   if (path === '/admin/export' && method === 'GET') {
-    const exportColumns = 'id, name, address, college, degree, phone, email, interest, email_verified, status, proof_key, proof_type, payment_reference, submitted_at, mail_state';
+    const exportColumns = 'id, name, address, college, department, degree, phone, email, interest, email_verified, status, proof_key, proof_type, payment_reference, submitted_at, mail_state';
     const { results } = await statement(env, `
       WITH ranked AS (
         SELECT ${exportColumns}, created_at,

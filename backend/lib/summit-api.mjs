@@ -76,7 +76,7 @@ async function saveDetails(request, env, previous, sessionToken) {
   const name = field(data, 'name', 100, 'full name');
   const college = field(data, 'college', 160, 'college name');
   const degree = field(data, 'degree', 100, 'degree');
-  const department = data.department === undefined ? null : field(data, 'department', 100, 'department');
+  const department = field(data, 'department', 100, 'department');
   const interest = field(data, 'interest', 80, 'field of interest');
   const address = field(data, 'address', 500, 'address');
   const email = field(data, 'email', 254, 'email address').toLowerCase();
@@ -102,7 +102,7 @@ async function saveDetails(request, env, previous, sessionToken) {
   } else {
     if (previous.status !== 'unpaid') throw new HttpError(409, 'Your submitted registration is locked.');
     const [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=coalesce(?, department), interest=?, address=?, email=?, phone=?, updated_at=CASE WHEN updated_at>=? THEN updated_at+1 ELSE ? END WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0)`, name, college, degree, department, interest, address, email, phone, now, now, previous.id, previous.email, email),
+      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=?, interest=?, address=?, email=?, phone=?, updated_at=CASE WHEN updated_at>=? THEN updated_at+1 ELSE ? END WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0)`, name, college, degree, department, interest, address, email, phone, now, now, previous.id, previous.email, email),
       statement(env, `DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND destination<>? AND EXISTS (SELECT 1 FROM registrations WHERE id=? AND email=? AND status='unpaid')`, previous.id, email, previous.id, email),
     ]);
     if (!result.meta.changes) throw new HttpError(409, 'Your submitted registration is locked.');

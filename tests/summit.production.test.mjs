@@ -180,7 +180,7 @@ test('production keeps data private and completes workshop registration and both
     assert.match(empty.headers['set-cookie'][0], /; HttpOnly; SameSite=Lax; Secure/);
     assert.equal(JSON.parse(empty.text).settings.qr, undefined);
 
-    const details = { name: 'Workshop Student', college: 'Example College', degree: 'MCA', address: 'Example Street', phone: '9876500123', email: 'student@example.test', interest: 'AI & Data Science' };
+    const details = { name: 'Workshop Student', college: 'Example College', degree: 'MCA', department: 'Computer Science', address: 'Example Street', phone: '9876500123', email: 'student@example.test', interest: 'AI & Data Science' };
     const saved = await post(student, '/api/summit/registration', details);
     assert.equal(saved.status, 200);
     const id = JSON.parse(saved.text).registration.id;

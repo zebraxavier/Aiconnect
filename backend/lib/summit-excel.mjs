@@ -132,6 +132,7 @@ export async function makeWorkbook(records, readScreenshot) {
     ['Full name', 30, row => row.name],
     ['Address', 42, row => row.address],
     ['College / University', 34, row => row.college],
+    ['Department', 28, row => row.department || 'Department not recorded'],
     ['Degree', 24, row => row.degree],
     ['Mobile', 20, row => row.phone],
     ['Email', 38, row => row.email],

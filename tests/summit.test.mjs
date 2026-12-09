@@ -76,7 +76,7 @@ function browser() {
   };
 }
 
-const student = { name: 'Test Student', college: 'Test College', degree: 'B.E.', interest: 'Cybersecurity', address: '1 Test Street', email: 'student@example.com', phone: '98765 43210' };
+const student = { name: 'Test Student', college: 'Test College', degree: 'B.E.', department: 'Electronics', interest: 'Cybersecurity', address: '1 Test Street', email: 'student@example.com', phone: '98765 43210' };
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
 function proofForm(bytes = png, type = 'image/png', reference = '123456789010') {
@@ -179,6 +179,9 @@ test('email verification saves the mobile number and unlocks payment by itself',
   const visit = browser();
   await visit('/api/summit/registration');
   const record = { ...student, email: 'codes@example.com', phone: '9876500001' };
+  const { department, ...withoutDepartment } = record;
+  assert.ok(department);
+  assert.equal((await visit('/api/summit/registration', { body: withoutDepartment })).status, 400);
   const saved = await (await visit('/api/summit/registration', { body: record })).json();
   assert.equal(saved.registration.phone, '+919876500001');
   assert.equal(saved.settings.qr, undefined);
@@ -473,7 +476,7 @@ test('Excel exports one row per email, with payment screenshots attached to the 
   let proofSubmittedAt;
   for (let index = 0; index < 26; index++) {
     const visit = browser();
-    const saved = await visit('/api/summit/registration', { body: { ...student, name: `Export Student ${index}`, email: `export${index}@example.com` } });
+    const saved = await visit('/api/summit/registration', { body: { ...student, name: `Export Student ${index}`, email: `export${index}@example.com`, ...(index === 0 && { department: 'Computer Science' }) } });
     assert.equal(saved.status, 200);
     if (index === 0) {
       await verifyEmail(visit);
@@ -505,18 +508,21 @@ test('Excel exports one row per email, with payment screenshots attached to the 
   const [columns, ...rows] = Array.from(sheet.matchAll(/<row(?: [^>]*)?>(.*?)<\/row>/gs), ([, row]) => Array.from(row.matchAll(/<t xml:space="preserve">(.*?)<\/t>|<v>(.*?)<\/v>/gs), ([, text, number]) => text ?? Number(number)));
   const byEmail = email => Object.fromEntries(columns.map((column, index) => [column, rows.find(row => row.includes(email))[index]]));
   assert.deepEqual(columns, [
-    'Registration reference', 'Full name', 'Address', 'College / University', 'Degree', 'Mobile', 'Email',
+    'Registration reference', 'Full name', 'Address', 'College / University', 'Department', 'Degree', 'Mobile', 'Email',
     'Field of interest', 'Email verified', 'Payment status', 'Payment proof (screenshot)', 'UTR number',
     'Proof submitted (IST)', 'Approval status', 'Approval email sent',
   ]);
   assert.match(sheet, /<pane ySplit="1" topLeftCell="A2"/);
-  assert.match(sheet, new RegExp(`<autoFilter ref="A1:O${rows.length + 1}"`));
+  assert.match(sheet, new RegExp(`<autoFilter ref="A1:P${rows.length + 1}"`));
   assert.match(sheet, /<drawing r:id="rId1"\/>/);
   assert.equal(new Set(rows.map(row => row[columns.indexOf('Email')])).size, rows.length);
   assert.equal(rows.filter(row => row[columns.indexOf('Full name')].startsWith('Export Student ')).length, 26);
   const deferred = byEmail('export0@example.com');
   assert.equal(deferred['Full name'], 'Export Student 0');
   assert.equal(deferred['College / University'], student.college);
+  assert.equal(deferred.Department, 'Computer Science');
+  assert.equal(byEmail('export2@example.com').Department, student.department);
+  assert.equal(byEmail('legacy@example.com').Department, 'Department not recorded');
   assert.equal(deferred.Degree, student.degree);
   assert.equal(deferred.Address, student.address);
   assert.equal(deferred.Mobile, '+919876543210');
@@ -545,7 +551,7 @@ test('Excel exports one row per email, with payment screenshots attached to the 
   assert.equal(legacy['Approval email sent'], 'Not sent');
 
   const drawing = workbookPart(workbook, 'xl/drawings/drawing1.xml').toString('utf8');
-  const anchors = Array.from(drawing.matchAll(/<xdr:twoCellAnchor editAs="twoCell">\s*<xdr:from><xdr:col>10<\/xdr:col><xdr:colOff>\d+<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row>.*?<a:blip r:embed="rId(\d+)"/gs));
+  const anchors = Array.from(drawing.matchAll(/<xdr:twoCellAnchor editAs="twoCell">\s*<xdr:from><xdr:col>11<\/xdr:col><xdr:colOff>\d+<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row>.*?<a:blip r:embed="rId(\d+)"/gs));
   assert.equal(anchors.length, formats.size);
   for (const index of formats.keys()) {
     const email = `export${index}@example.com`;

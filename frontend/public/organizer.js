@@ -131,7 +131,7 @@ function renderRecords(records) {
   for (const row of records) {
     const tableRow = element('tr');
     const person = element('td');
-    person.append(element('strong', row.name), element('small', row.college), element('small', row.id, 'mono'));
+    person.append(element('strong', row.name), element('small', row.department ? `${row.college} · ${row.department}` : row.college), element('small', row.id, 'mono'));
     const contact = element('td');
     contact.append(element('span', row.email), element('small', row.phone), element('small', row.email_verified ? 'Email verified' : 'Email verification pending'));
     const track = element('td');
@@ -255,7 +255,7 @@ function openRecord(row) {
   const values = [
     ['Payment', statusNames[row.status]], ['Payment verified', row.status === 'confirmed' ? 'Yes' : 'No'], ['Pay later', row.status === 'unpaid' ? (row.deferred ? 'Yes' : 'No') : ''],
     ['Expected amount', row.payment_fee], ['UPI transaction reference (UTR)', row.payment_reference || (row.proof_type ? 'Unavailable' : '')],
-    ['Reference', row.id], ['College', row.college], ['Degree', row.degree], ['Field of interest', row.interest], ['Address', row.address],
+    ['Reference', row.id], ['College', row.college], ['Department', row.department || 'Not recorded'], ['Degree', row.degree], ['Field of interest', row.interest], ['Address', row.address],
     ['Email', `${row.email} (${row.email_verified ? 'verified' : 'verification pending'})`], ['Mobile', row.phone],
     ['Review note', row.review_note], [reviewMailLabels[row.status], reviewMailLabels[row.status] ? mailNames[row.mail_state] : ''], ['Last updated', when(row.updated_at)],
   ];
