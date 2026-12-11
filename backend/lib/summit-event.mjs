@@ -1,7 +1,7 @@
 // Event details from the official poster. Server settings can override the date, time, venue, contact and fee.
 const poster = {
   name: 'Exploring Agentic AI',
-  date: '12 December 2026, Saturday',
+  date: '19 December 2026, Saturday',
   time: '10:00 AM – 4:30 PM',
   venue: 'KGiSL IIM Auditorium',
   contact: 'Mrs. R. Gomathi, +91 87540 98868',

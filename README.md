@@ -4,7 +4,7 @@ Registration for **Exploring Agentic AI: From Concepts to Real-World Application
 
 | Detail | Value |
 | --- | --- |
-| Date | 12 December 2026, Saturday |
+| Date | 19 December 2026, Saturday |
 | Time | 10:00 AM to 4:30 PM |
 | Venue | KGiSL IIM Auditorium |
 | Registration fee | ₹150 |
@@ -74,7 +74,7 @@ Added on 30 November 2026 from the two official posters. The design theme was ke
 | 10:05 to 10:10 AM | Welcome Address |
 | 10:10 to 10:55 AM | Session 1: Introduction to KGiSL IIM. Dr. S. Saranya, HoD |
 | 10:55 AM to 12:15 PM | Session 2: Introduction to Agentic AI and Intelligent Agents. Dr. P. Krishnapriya, Director |
-| 12:15 to 1:00 PM | Session 3: AI in Action: From Intelligent Agents to Personal Assistants. Mr. T. R. Kishore Kumar, KGiSL-IIM alumnus, Software Engineer, Bosch Global Software Technologies, Coimbatore |
+| 12:15 to 1:00 PM | Session 3: AI in Action: From Intelligent Agents to Personal Assistants. Mr. J. Johnpaul, Senior Developer, KG Genius Labs |
 | 1:00 to 2:00 PM | Lunch |
 | 2:00 to 3:30 PM | Session 4: Real-World Applications of Agentic AI. Mr. E. Xavier Leonard, II MCA |
 | 3:30 to 4:00 PM | SOI Campus Visit |

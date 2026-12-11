@@ -7,9 +7,9 @@ export default function Landing() {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#0b1028" />
-        <meta name="description" content="Exploring Agentic AI is an AI workshop on 12 December 2026 at KGiSL IIM Auditorium, hosted by the Department of Computer Science (MCA)." />
+        <meta name="description" content="Exploring Agentic AI is an AI workshop on 19 December 2026 at KGiSL IIM Auditorium, hosted by the Department of Computer Science (MCA)." />
         <meta property="og:title" content="Exploring Agentic AI" />
-        <meta property="og:description" content="AI workshop on 12 December 2026 at KGiSL IIM Auditorium. From Concepts to Real-World Applications." />
+        <meta property="og:description" content="AI workshop on 19 December 2026 at KGiSL IIM Auditorium. From Concepts to Real-World Applications." />
         <title>Exploring Agentic AI Workshop | KGiSL-IIM</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/fonts/fonts.css" />
@@ -36,7 +36,7 @@ export default function Landing() {
               <h1><span className="hero-kicker">Exploring</span> <span className="hero-title">Agentic AI</span></h1>
               <p className="hero-lead">From <strong>Concepts</strong> to Real-World Applications</p>
               <dl className="event-facts">
-                <div><dt>Date</dt><dd data-event-date="">12&nbsp;December&nbsp;2026, Saturday</dd></div>
+                <div><dt>Date</dt><dd data-event-date="">19&nbsp;December&nbsp;2026, Saturday</dd></div>
                 <div><dt>Time</dt><dd data-event-time="">10:00&nbsp;AM&nbsp;– 4:30&nbsp;PM</dd></div>
                 <div><dt>Venue</dt><dd data-event-venue="">KGiSL IIM Auditorium</dd></div>
                 <div><dt>Registration fee</dt><dd data-event-fee="">₹150</dd></div>
@@ -54,11 +54,11 @@ export default function Landing() {
             <ol className="timeline">
               <li className="stop">
                 <div className="stop-card"><h3>Prayer Song</h3></div>
-                <p className="stop-side"><strong>10:00 – 10:05 AM</strong></p>
+                <p className="stop-side"><strong>10:00 AM – 10:05 AM</strong></p>
               </li>
               <li className="stop">
                 <div className="stop-card"><h3>Welcome Address</h3></div>
-                <p className="stop-side"><strong>10:05 – 10:10 AM</strong></p>
+                <p className="stop-side"><strong>10:05 AM – 10:10 AM</strong></p>
               </li>
               <li className="stop session" data-session="1">
                 <div className="stop-card">
@@ -66,7 +66,7 @@ export default function Landing() {
                   <h3>Introduction to KGiSL IIM</h3>
                   <p><b>Dr. S. Saranya</b>, HoD</p>
                 </div>
-                <p className="stop-side"><strong>10:10 – 10:55 AM</strong></p>
+                <p className="stop-side"><strong>10:10 AM – 10:55 AM</strong></p>
               </li>
               <li className="stop session" data-session="2">
                 <div className="stop-card">
@@ -80,13 +80,13 @@ export default function Landing() {
                 <div className="stop-card">
                   <p className="stop-label">Session 3</p>
                   <h3>AI in Action: From Intelligent Agents to Personal Assistants</h3>
-                  <p><b>Mr. T. R. Kishore Kumar</b>, KGiSL-IIM alumnus<br />Software Engineer, Bosch Global Software Technologies, Coimbatore</p>
+                  <p><b>Mr. J. Johnpaul</b>, Senior Developer, KG Genius Labs</p>
                 </div>
-                <p className="stop-side"><strong>12:15 – 1:00 PM</strong></p>
+                <p className="stop-side"><strong>12:15 PM – 01:00 PM</strong></p>
               </li>
               <li className="stop">
                 <div className="stop-card"><h3>Lunch</h3></div>
-                <p className="stop-side"><strong>1:00 – 2:00 PM</strong></p>
+                <p className="stop-side"><strong>01:00 PM – 02:00 PM</strong></p>
               </li>
               <li className="stop session" data-session="4">
                 <div className="stop-card">
@@ -94,15 +94,15 @@ export default function Landing() {
                   <h3>Real-World Applications of Agentic AI</h3>
                   <p><b>Mr. E. Xavier Leonard</b>, II MCA</p>
                 </div>
-                <p className="stop-side"><strong>2:00 – 3:30 PM</strong></p>
+                <p className="stop-side"><strong>02:00 PM – 03:30 PM</strong></p>
               </li>
               <li className="stop">
                 <div className="stop-card"><h3>SOI Campus Visit</h3></div>
-                <p className="stop-side"><strong>3:30 – 4:00 PM</strong></p>
+                <p className="stop-side"><strong>03:30 PM – 04:00 PM</strong></p>
               </li>
               <li className="stop">
                 <div className="stop-card"><h3>Valedictory Session &amp; Refreshments</h3></div>
-                <p className="stop-side"><strong>4:00 – 4:30 PM</strong></p>
+                <p className="stop-side"><strong>04:00 PM – 04:30 PM</strong></p>
               </li>
             </ol>
           </section>

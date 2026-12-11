@@ -6,7 +6,7 @@ export default function Registration() {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <meta name="description" content="Register for the Exploring Agentic AI workshop on 12 December 2026 at KGiSL IIM Auditorium." />
+        <meta name="description" content="Register for the Exploring Agentic AI workshop on 19 December 2026 at KGiSL IIM Auditorium." />
         <meta name="theme-color" content="#0b1028" />
         <title>Register | Exploring Agentic AI Workshop</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -35,7 +35,7 @@ export default function Registration() {
                   </div>
                 </div>
               </div>
-              <p className="pass-when"><span data-event-date="">12 December 2026, Saturday</span><span data-event-time="">10:00 AM – 4:30 PM</span><span data-event-venue="">KGiSL IIM Auditorium</span></p>
+              <p className="pass-when"><span data-event-date="">19 December 2026, Saturday</span><span data-event-time="">10:00 AM – 4:30 PM</span><span data-event-venue="">KGiSL IIM Auditorium</span></p>
               <p className="pass-fee"><span>Registration fee</span><strong data-fee=""></strong></p>
             </div>
           </aside>
