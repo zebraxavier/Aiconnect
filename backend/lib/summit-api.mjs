@@ -1,5 +1,5 @@
 import { admin } from './summit-admin.mjs';
-import { eventInfo } from './summit-event.mjs';
+import { bookingClock, bookingOpen, eventInfo, registrationDates, workshopCapacity, workshopDateLabel } from './summit-event.mjs';
 import { HttpError, client, consumeLimit, cookie, cookieValue, insertOnce, json, readJson, readProof, statement } from './summit-http.mjs';
 import { fingerprint, indexExistingProofs, removeStoredFiles } from './summit-payment.mjs';
 import { digest, emailReady, equal, makeCode, sendEmail, signature } from './summit-providers.mjs';
@@ -23,9 +23,30 @@ export function settings(env) {
 }
 
 function eventDetails(env) {
-  const { name, date, time, venue, contact } = eventInfo(env);
-  return { name, date, time, venue, contact, fee: settings(env).fee };
+  const { name, date, dates, time, venue, contact } = eventInfo(env);
+  const now = bookingClock(env);
+  return { name, date, dates: dates?.map(item => ({ ...item, closed: !bookingOpen(item.value, now) })), time, venue, contact, fee: settings(env).fee };
 }
+
+// A slot belongs to a student once their email is verified, so abandoned drafts never fill a date.
+async function workshopSlots(env) {
+  const { results } = await statement(env, 'SELECT workshop_date, count(*) AS booked FROM registrations WHERE workshop_date IS NOT NULL AND email_verified=1 GROUP BY workshop_date').all();
+  const booked = new Map(results.map(row => [row.workshop_date, Number(row.booked)]));
+  const now = bookingClock(env);
+  return registrationDates(eventInfo(env)).map(date => ({
+    ...date, remaining: Math.max(0, workshopCapacity - (booked.get(date.value) || 0)), closed: !bookingOpen(date.value, now),
+  }));
+}
+
+async function dateUnavailable(env, error) {
+  return json({ error, field: 'workshopDate', workshopSlots: await workshopSlots(env) }, 409);
+}
+
+const slotsBooked = env => dateUnavailable(env, 'Slots booked for this date. Choose another workshop date.');
+const bookingClosed = env => dateUnavailable(env, 'Booking for this date has closed. Choose another workshop date.');
+
+// The aggregate derived table also allows MySQL to read registrations in the UPDATE below.
+const slotAvailable = '(SELECT booked FROM (SELECT count(*) AS booked FROM registrations WHERE workshop_date=? AND email_verified=1 AND id<>?) AS date_bookings) < ?';
 
 function visibleSettings(env, row) {
   const payment = settings(env);
@@ -53,6 +74,7 @@ async function publicRecord(env, row) {
   return {
     id: row.id, name: row.name, college: row.college, degree: row.degree, department: row.department || '', interest: row.interest, address: row.address,
     email: row.email, phone: row.phone, emailVerified: Boolean(row.email_verified),
+    workshopDate: row.workshop_date || '', workshopDateLabel: workshopDateLabel(row.workshop_date),
     emailCodeSent: Boolean(challenge?.proof && challenge.expires_at > now && challenge.attempts < 5),
     emailResendIn: challenge ? Math.max(0, challenge.sent_at + 45_000 - now) : 0,
     status: row.status, deferred: Boolean(row.deferred), reviewNote: row.review_note,
@@ -87,6 +109,13 @@ async function saveDetails(request, env, previous, sessionToken) {
   if (!interests.has(interest)) throw new HttpError(400, 'Select a field of interest.');
   const now = Date.now();
   const switchingStudent = previous && previous.email !== email && (previous.email_verified || previous.status !== 'unpaid');
+  const workshopDate = data.workshopDate;
+  const keepingDate = !switchingStudent && workshopDate && workshopDate === previous?.workshop_date;
+  if (!keepingDate && !registrationDates(eventInfo(env)).some(date => date.value === workshopDate)) {
+    return json({ error: 'Choose a workshop date from the list.', field: 'workshopDate' }, 400);
+  }
+  if (!bookingOpen(workshopDate, bookingClock(env))) return bookingClosed(env);
+  let changed = true;
   if (!previous || switchingStudent) {
     // Leave room for drafts while allowing the configured OTP volume on a shared network.
     await consumeLimit(env, `register:${client(request)}`, Math.max(50, env.OTP_IP_LIMIT * 2), hour);
@@ -95,26 +124,40 @@ async function saveDetails(request, env, previous, sessionToken) {
     const sessionHash = await digest(sessionToken);
     const conflict = env.DB.dialect === 'mysql' ? '' : ' ON CONFLICT(session_hash) DO NOTHING';
     try {
-      await statement(env, `INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${conflict}`, id, sessionHash, name, college, degree, department, interest, address, email, phone, now, now).run();
+      const [result] = await env.DB.batch([
+        statement(env, `INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, workshop_date, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${slotAvailable}${conflict}`, id, sessionHash, name, college, degree, department, interest, address, email, phone, workshopDate, now, now, workshopDate, id, workshopCapacity),
+      ], { workshopSlots: true });
+      changed = Boolean(result.meta.changes);
     } catch (error) {
       if (error.code !== 'ER_DUP_ENTRY' || !await findRegistration(env, sessionToken)) throw error;
     }
   } else {
     if (previous.status !== 'unpaid') throw new HttpError(409, 'Your submitted registration is locked.');
     const [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=?, interest=?, address=?, email=?, phone=?, updated_at=CASE WHEN updated_at>=? THEN updated_at+1 ELSE ? END WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0)`, name, college, degree, department, interest, address, email, phone, now, now, previous.id, previous.email, email),
+      statement(env, `UPDATE registrations SET name=?, college=?, degree=?, department=?, interest=?, address=?, email=?, phone=?, workshop_date=?, updated_at=CASE WHEN updated_at>=? THEN updated_at+1 ELSE ? END WHERE id=? AND email=? AND status='unpaid' AND (email=? OR email_verified=0) AND (workshop_date=? OR ${slotAvailable})`, name, college, degree, department, interest, address, email, phone, workshopDate, now, now, previous.id, previous.email, email, workshopDate, workshopDate, previous.id, workshopCapacity),
       statement(env, `DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND destination<>? AND EXISTS (SELECT 1 FROM registrations WHERE id=? AND email=? AND status='unpaid')`, previous.id, email, previous.id, email),
-    ]);
-    if (!result.meta.changes) throw new HttpError(409, 'Your submitted registration is locked.');
+    ], { workshopSlots: true });
+    changed = Boolean(result.meta.changes);
   }
   const saved = await findRegistration(env, sessionToken);
-  if (!saved || saved.email !== email) throw new HttpError(409, 'This browser switched registrations. Refresh this page before continuing.');
-  return json({ registration: await publicRecord(env, saved), settings: visibleSettings(env, saved) }, 200, { 'Set-Cookie': cookie(request, registrationCookie, sessionToken, cookieAge) });
+  if (!changed) {
+    const editing = previous && !switchingStudent;
+    if (!editing && !saved) return slotsBooked(env);
+    if (editing && saved?.status === 'unpaid' && saved.email === previous.email && (saved.email === email || !saved.email_verified) && saved.workshop_date !== workshopDate) return slotsBooked(env);
+    if (editing) throw new HttpError(409, 'Your submitted registration is locked.');
+  }
+  if (!saved || saved.email !== email || saved.workshop_date !== workshopDate) throw new HttpError(409, 'This browser switched registrations. Refresh this page before continuing.');
+  return json({ registration: await publicRecord(env, saved), settings: visibleSettings(env, saved), workshopSlots: await workshopSlots(env) }, 200, { 'Set-Cookie': cookie(request, registrationCookie, sessionToken, cookieAge) });
 }
 
 async function sendCode(request, env, row) {
   if (row.email_verified) return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row) });
   if (!env.APP_SECRET || env.APP_SECRET.length < 32 || !emailReady(env)) throw new HttpError(503, 'Email verification is pending setup. Your details are saved.');
+  if (row.workshop_date && !bookingOpen(row.workshop_date, bookingClock(env))) return bookingClosed(env);
+  if (row.workshop_date) {
+    const taken = await statement(env, 'SELECT count(*) AS booked FROM registrations WHERE workshop_date=? AND email_verified=1 AND id<>?', row.workshop_date, row.id).first();
+    if (Number(taken.booked) >= workshopCapacity) return slotsBooked(env);
+  }
   const destination = row.email;
   const now = Date.now();
   const previous = await statement(env, "SELECT sent_at FROM verification_codes WHERE registration_id=? AND channel='email'", row.id).first();
@@ -160,12 +203,16 @@ async function checkCode(request, env, row) {
   const approved = equal(challenge.proof, await signature(env.APP_SECRET, `otp:${row.id}:email:${challenge.destination}:${challenge.sent_at}:${code}`));
   if (!approved) throw new HttpError(400, 'That code is incorrect or expired. Check it or request a new code.');
   const [result] = await env.DB.batch([
-    statement(env, `UPDATE registrations SET email_verified=1, updated_at=? WHERE id=? AND email=? AND EXISTS (SELECT 1 FROM verification_codes WHERE registration_id=? AND channel='email' AND sent_at=?)`, Date.now(), row.id, challenge.destination, row.id, challenge.sent_at),
-    statement(env, "DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND sent_at=?", row.id, challenge.sent_at),
-  ]);
+    statement(env, `UPDATE registrations SET email_verified=1, updated_at=? WHERE id=? AND email=? AND coalesce(workshop_date, '')=? AND ${slotAvailable} AND EXISTS (SELECT 1 FROM verification_codes WHERE registration_id=? AND channel='email' AND sent_at=?)`, Date.now(), row.id, challenge.destination, row.workshop_date || '', row.workshop_date, row.id, workshopCapacity, row.id, challenge.sent_at),
+    // A student who lost the last slot keeps the code and can verify after choosing another date.
+    statement(env, "DELETE FROM verification_codes WHERE registration_id=? AND channel='email' AND sent_at=? AND EXISTS (SELECT 1 FROM registrations WHERE id=? AND email_verified=1)", row.id, challenge.sent_at, row.id),
+  ], { workshopSlots: true });
   const updated = await statement(env, 'SELECT * FROM registrations WHERE id=?', row.id).first();
   if (!updated) throw new HttpError(409, 'This registration is no longer available. Start a new registration.');
-  if (!result.meta.changes && !updated.email_verified) throw new HttpError(409, 'Your email address changed. Request a new code.');
+  if (!result.meta.changes && !updated.email_verified) {
+    if (updated.email === challenge.destination && updated.workshop_date === row.workshop_date) return slotsBooked(env);
+    throw new HttpError(409, 'Your registration changed. Refresh this page and try again.');
+  }
   return json({ registration: await publicRecord(env, updated), settings: visibleSettings(env, updated) });
 }
 
@@ -175,6 +222,11 @@ const usedImage = 'EXISTS (SELECT 1 FROM registration_proofs WHERE registration_
 async function submitProof(request, env, row) {
   if (!row.email_verified) throw new HttpError(403, 'Verify your email before payment.');
   if (row.status === 'review' || row.status === 'confirmed') return json({ registration: await publicRecord(env, row) });
+  if (row.status === 'unpaid' && !bookingOpen(row.workshop_date, bookingClock(env))) {
+    throw new HttpError(409, row.workshop_date
+      ? 'Booking for your workshop date has closed. Select "Edit details" and choose another date before paying.'
+      : 'Choose a workshop date before paying. Select "Edit details" to pick one.');
+  }
   const payment = settings(env);
   if (!payment.qr) throw new HttpError(503, 'Payment setup is pending. Your details are saved.');
   const { bytes, mime, reference } = await readProof(request);
@@ -186,7 +238,7 @@ async function submitProof(request, env, row) {
   try {
     const now = Math.max(Date.now(), (row.submitted_at || 0) + 1);
     [result] = await env.DB.batch([
-      statement(env, `UPDATE registrations SET proof_key=?, proof_type=?, payment_reference=?, payment_fee=?, status='review', deferred=0, review_note=NULL, mail_state='none', mail_started_at=NULL, mail_sent_at=NULL, submitted_at=?, updated_at=? WHERE id=? AND status=? AND email=? AND email_verified=1 AND coalesce(proof_key, '')=coalesce(?, '') AND NOT ${usedUtr} AND NOT ${usedImage}`, key, mime, reference, payment.fee, now, now, row.id, row.status, row.email, row.proof_key, reference, row.id, row.id, hash),
+      statement(env, `UPDATE registrations SET proof_key=?, proof_type=?, payment_reference=?, payment_fee=?, status='review', deferred=0, review_note=NULL, mail_state='none', mail_started_at=NULL, mail_sent_at=NULL, submitted_at=?, updated_at=? WHERE id=? AND status=? AND email=? AND email_verified=1 AND coalesce(workshop_date, '')=? AND coalesce(proof_key, '')=coalesce(?, '') AND NOT ${usedUtr} AND NOT ${usedImage}`, key, mime, reference, payment.fee, now, now, row.id, row.status, row.email, row.workshop_date || '', row.proof_key, reference, row.id, row.id, hash),
       statement(env, `INSERT INTO registration_proofs (proof_key, registration_id, fingerprint) SELECT ?, id, ? FROM registrations WHERE id=? AND proof_key=?`, key, hash, row.id, key),
       insertOnce(env, 'pending_registration_file_deletions', 'file_key', '(file_key, registration_id) SELECT ?, id FROM registrations WHERE id=? AND proof_key=? AND ? IS NOT NULL', row.proof_key, row.id, key, row.proof_key),
     ], { paymentReview: true });
@@ -227,7 +279,7 @@ export async function handleSummit(request, env) {
     }
     if (path === '/registration' && request.method === 'GET') {
       const headers = session ? {} : { 'Set-Cookie': cookie(request, registrationCookie, token(), cookieAge) };
-      return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row), event: eventDetails(env) }, 200, headers);
+      return json({ registration: await publicRecord(env, row), settings: visibleSettings(env, row), event: eventDetails(env), workshopSlots: await workshopSlots(env) }, 200, headers);
     }
     if (path === '/registration' && request.method === 'POST') return await saveDetails(request, env, row, session);
     if (request.method !== 'POST') throw new HttpError(404, 'This page is unavailable.');

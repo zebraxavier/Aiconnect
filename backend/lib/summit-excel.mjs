@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { workshopDateLabel } from './summit-event.mjs';
 
 const encoder = new TextEncoder();
 const workbookType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -144,6 +145,7 @@ export async function makeWorkbook(records, readScreenshot) {
     ['Proof submitted (IST)', 24, row => row.submitted_at ? new Date(row.submitted_at) : ''],
     ['Approval status', 18, row => approval[row.status] ?? 'Not approved'],
     ['Approval email sent', 22, row => row.status === 'confirmed' ? (mail[row.mail_state] ?? 'Not sent') : 'Not sent'],
+    ['Workshop date', 22, row => workshopDateLabel(row.workshop_date)],
   ];
   return paymentWorkbook('Registrations', columns, records, readScreenshot, columns.findIndex(([label]) => label === screenshotLabel));
 }
@@ -158,7 +160,7 @@ export function makeDailyPaymentWorkbook(records, readScreenshot) {
   return paymentWorkbook('Payment proofs', columns, records, readScreenshot, 2);
 }
 
-export function makeDailyRegistrationWorkbook(records, colleges, departments) {
+export function makeDailyRegistrationWorkbook(records, colleges, departments, workshopDates = []) {
   const columns = [
     ['Registration reference', 22, row => row.id],
     ['Full name', 30, row => row.name],
@@ -169,6 +171,7 @@ export function makeDailyRegistrationWorkbook(records, colleges, departments) {
     ['Email', 38, row => row.email],
     ['Address', 42, row => row.address],
     ['Field of interest', 28, row => row.interest],
+    ['Workshop date', 18, row => workshopDateLabel(row.workshop_date) || 'Date not chosen'],
     ['Email verified', 16, row => row.email_verified ? 'Yes' : 'No'],
     ['Payment status', 23, row => paymentStatus[row.status] ?? row.status],
   ];
@@ -182,6 +185,7 @@ export function makeDailyRegistrationWorkbook(records, colleges, departments) {
     },
     { name: 'College counts', headings: ['College / University', 'Registrations'], widths: [48, 20], rows: colleges.map(row => cells(row)), footer: totals },
     { name: 'Department counts', headings: ['Department', 'Registrations'], widths: [46, 20], rows: departments.map(row => cells(row)), footer: totals },
+    { name: 'Workshop date counts', headings: ['Workshop date', 'Registrations', 'Email verified (slots used)', 'Payment confirmed'], widths: [22, 16, 26, 20], rows: workshopDates.map(row => cells(row)), footer: totals },
   ];
   return packageWorkbook(sheets);
 }

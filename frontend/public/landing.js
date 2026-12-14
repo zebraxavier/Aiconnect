@@ -35,7 +35,21 @@ const tied = value => value.replace(/([^,–]) /g, '$1\u00a0');
 
 fetch('/api/summit/event').then(response => (response.ok ? response.json() : null)).then(event => {
   if (!event) return;
-  for (const key of ['date', 'time', 'venue', 'fee']) {
+  for (const { value, closed } of event.dates || []) {
+    const item = document.querySelector(`[data-event-dates] time[datetime="${value}"]`)?.parentElement;
+    if (item && closed) {
+      item.classList.add('closed');
+      item.title = 'Booking closed';
+    }
+  }
+  if (!event.dates && event.date) {
+    $('[data-event-date-label]').textContent = 'Workshop date';
+    $('[data-event-dates]').hidden = true;
+    const date = $('[data-event-date]');
+    date.textContent = event.date;
+    date.hidden = false;
+  }
+  for (const key of ['time', 'venue', 'fee']) {
     if (event[key]) for (const node of document.querySelectorAll(`[data-event-${key}]`)) node.textContent = key === 'venue' ? event[key] : tied(event[key]);
   }
-}).catch(() => { /* the page keeps the poster details in its HTML */ });
+}).catch(() => { /* the page keeps the default details in its HTML */ });

@@ -84,6 +84,8 @@ const env = {
   ...process.env, SMTP_SEND: smtpSend, OTP_IP_LIMIT: otpIpLimit,
   BUNDLED_PAYMENT_QR: `data:image/png;base64,${paymentQr}`,
 };
+const testNow = !production && Date.parse(process.env.SUMMIT_TEST_NOW || '');
+if (testNow) env.NOW = () => testNow;
 const dailyReports = production ? readSetting(() => dailyReportSettings(env)) : null;
 if (production) {
   if (!useSmtp && !emailReady(env)) configErrors.push('Configure SMTP or Resend email delivery before starting production.');

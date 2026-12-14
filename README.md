@@ -4,7 +4,8 @@ Registration for **Exploring Agentic AI: From Concepts to Real-World Application
 
 | Detail | Value |
 | --- | --- |
-| Date | 19 December 2026, Saturday |
+| Dates | 9 Saturdays: 19 Dec 2026, 9, 23 and 30 Jan, 6, 13, 20 and 27 Feb, and 6 Mar 2027 |
+| Slots | 150 per date |
 | Time | 10:00 AM to 4:30 PM |
 | Venue | KGiSL IIM Auditorium |
 | Registration fee | ₹150 |
@@ -12,7 +13,7 @@ Registration for **Exploring Agentic AI: From Concepts to Real-World Application
 | HoD | Dr. S. Saranya, +91 95789 33371 |
 | Event Coordinator | Mrs. R. Gomathi, Assistant Professor, +91 87540 98868 |
 
-Students enter their details and verify their email, then pay by UPI and submit a screenshot with the UTR. Organizers review the payment, send a confirmation email and export the list to Excel.
+Students choose one workshop date, enter their details and verify their email, then pay by UPI. A student takes one of the date's 150 slots when their email is verified, so unverified drafts never fill a date. Booking for a date closes at midnight IST as that Saturday begins; an unpaid student whose date has closed must choose another date before paying. Students submit a payment screenshot with the UTR. Organizers review the payment, send a confirmation email and export the list to Excel.
 
 Express on Node.js serves the React pages and API. The app supports MySQL or MariaDB for cPanel and SQLite for local use or standalone production. Nodemailer handles SMTP.
 

@@ -13,6 +13,7 @@ const reasons = [
 const dashboard = $('#dashboard');
 const review = $('#review');
 const deleteDialog = $('#delete-registration');
+const workshopDate = $('#workshop-date');
 let currentPage = 1;
 let currentStatus = '';
 let timer;
@@ -50,7 +51,7 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
 }
 
 function listQuery() {
-  return new URLSearchParams({ q: $('#search').value, status: currentStatus, interest: $('#interest').value, page: String(currentPage) });
+  return new URLSearchParams({ q: $('#search').value, status: currentStatus, interest: $('#interest').value, workshopDate: workshopDate.value, page: String(currentPage) });
 }
 
 function notice(message = '', type = '', target = $('#admin-notice')) {
@@ -117,11 +118,17 @@ function renderInterests(counts) {
   select.value = selected;
 }
 
+function renderWorkshopDates(dates) {
+  const selected = workshopDate.value;
+  workshopDate.replaceChildren(new Option('All dates', ''), ...dates.map(({ value, label, count }) => new Option(`${label} (${count})`, value)));
+  workshopDate.value = selected;
+}
+
 function renderRecords(records) {
   const body = $('#records');
   body.replaceChildren();
   if (!records.length) {
-    const filtered = currentStatus || $('#search').value || $('#interest').value;
+    const filtered = currentStatus || $('#search').value || $('#interest').value || workshopDate.value;
     const empty = element('td', filtered ? 'No registrations match these filters.' : 'No registrations yet. They appear here as soon as a student saves their details.', 'empty-row');
     empty.colSpan = 5;
     const row = element('tr');
@@ -132,6 +139,7 @@ function renderRecords(records) {
     const tableRow = element('tr');
     const person = element('td');
     person.append(element('strong', row.name), element('small', row.department ? `${row.college} · ${row.department}` : row.college), element('small', row.id, 'mono'));
+    if (row.workshop_date_label) person.append(element('small', row.workshop_date_label));
     const contact = element('td');
     contact.append(element('span', row.email), element('small', row.phone), element('small', row.email_verified ? 'Email verified' : 'Email verification pending'));
     const track = element('td');
@@ -166,6 +174,7 @@ async function load() {
   }
   renderTabs(data.counts);
   renderInterests(data.interests);
+  renderWorkshopDates(data.workshopDates);
   renderRecords(data.registrations);
   $('#page-label').textContent = `${data.total} ${data.total === 1 ? 'registration' : 'registrations'}, page ${currentPage} of ${pages}`;
   $('#previous').disabled = currentPage <= 1;
@@ -255,7 +264,7 @@ function openRecord(row) {
   const values = [
     ['Payment', statusNames[row.status]], ['Payment verified', row.status === 'confirmed' ? 'Yes' : 'No'], ['Pay later', row.status === 'unpaid' ? (row.deferred ? 'Yes' : 'No') : ''],
     ['Expected amount', row.payment_fee], ['UPI transaction reference (UTR)', row.payment_reference || (row.proof_type ? 'Unavailable' : '')],
-    ['Reference', row.id], ['College', row.college], ['Department', row.department || 'Not recorded'], ['Degree', row.degree], ['Field of interest', row.interest], ['Address', row.address],
+    ['Reference', row.id], ['Workshop date', row.workshop_date_label || 'Not recorded'], ['College', row.college], ['Department', row.department || 'Not recorded'], ['Degree', row.degree], ['Field of interest', row.interest], ['Address', row.address],
     ['Email', `${row.email} (${row.email_verified ? 'verified' : 'verification pending'})`], ['Mobile', row.phone],
     ['Review note', row.review_note], [reviewMailLabels[row.status], reviewMailLabels[row.status] ? mailNames[row.mail_state] : ''], ['Last updated', when(row.updated_at)],
   ];
@@ -351,7 +360,9 @@ $('#search').addEventListener('input', () => {
   currentPage = 1;
   timer = setTimeout(() => action(null, load), 180);
 });
-$('#interest').addEventListener('change', () => { currentPage = 1; action(null, load); });
+for (const filter of [$('#interest'), workshopDate]) {
+  filter.addEventListener('change', () => { currentPage = 1; action(null, load); });
+}
 $('#previous').addEventListener('click', () => { currentPage--; action(null, load); });
 $('#next').addEventListener('click', () => { currentPage++; action(null, load); });
 window.addEventListener('pagehide', event => { if (event.persisted) hideDashboard(); });

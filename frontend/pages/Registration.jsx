@@ -1,4 +1,5 @@
 import React from "react";
+import { workshopCapacity, workshopDateSummary } from "../../backend/lib/summit-event.mjs";
 
 export default function Registration() {
   return (
@@ -6,7 +7,7 @@ export default function Registration() {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <meta name="description" content="Register for the Exploring Agentic AI workshop on 19 December 2026 at KGiSL IIM Auditorium." />
+        <meta name="description" content={`Register for the Exploring Agentic AI workshop at KGiSL IIM Auditorium. ${workshopDateSummary}.`} />
         <meta name="theme-color" content="#0b1028" />
         <title>Register | Exploring Agentic AI Workshop</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -35,7 +36,7 @@ export default function Registration() {
                   </div>
                 </div>
               </div>
-              <p className="pass-when"><span data-event-date="">19 December 2026, Saturday</span><span data-event-time="">10:00 AM – 4:30 PM</span><span data-event-venue="">KGiSL IIM Auditorium</span></p>
+              <p className="pass-when"><a href="/#workshop-dates" data-event-date="">{workshopDateSummary}</a><span data-event-time="">10:00 AM – 4:30 PM</span><span data-event-venue="">KGiSL IIM Auditorium</span></p>
               <p className="pass-fee"><span>Registration fee</span><strong data-fee=""></strong></p>
             </div>
           </aside>
@@ -51,6 +52,12 @@ export default function Registration() {
                 <h2 tabIndex="-1">Your details</h2>
                 <p className="intro">Enter your details and verify your email to continue to payment.</p>
                 <form id="details" className="fields" method="post">
+                  <label className="full booking-date">Workshop date
+                    <select id="field-workshopDate" name="workshopDate" aria-describedby="workshop-date-note" required>
+                      <option value="">Choose one workshop date</option>
+                    </select>
+                    <span id="workshop-date-note" className="fineprint" role="status">{workshopCapacity} slots per date.</span>
+                  </label>
                   <label>Full name<input id="field-name" name="name" autoComplete="name" placeholder="e.g. Ananya Kumar" maxLength="100" required /></label>
                   <label>College or university<input id="field-college" name="college" autoComplete="organization" maxLength="160" required /></label>
                   <label>Degree or programme<input id="field-degree" name="degree" placeholder="e.g. B.E. Computer Science" maxLength="100" required /></label>

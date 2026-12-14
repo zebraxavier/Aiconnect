@@ -21,7 +21,11 @@ export default function Organizer() {
           <section id="dashboard" hidden>
             <div className="admin-title"><h1>Registrations</h1><div className="admin-actions"><button id="refresh" className="secondary" type="button">Refresh</button><a className="secondary" href="/api/summit/admin/export">Download Excel</a><button id="logout" className="secondary" type="button">Sign out</button></div></div>
             <div className="status-tabs" id="status-tabs" role="group" aria-label="Filter by payment status"></div>
-            <div className="filters"><label>Search<input type="search" id="search" placeholder="Name, email, mobile, reference or UTR" /></label><label>Field of interest<select id="interest"><option value="">All fields</option></select></label></div>
+            <div className="filters">
+              <label>Search<input type="search" id="search" placeholder="Name, email, mobile, reference or UTR" /></label>
+              <label>Workshop date<select id="workshop-date"><option value="">All dates</option></select></label>
+              <label>Field of interest<select id="interest"><option value="">All fields</option></select></label>
+            </div>
             <div className="table-panel">
               <div className="table-scroll"><table><thead><tr><th>Student</th><th>Contact</th><th>Field of interest</th><th>Payment</th><th><span className="visually-hidden">Action</span></th></tr></thead><tbody id="records"></tbody></table></div>
             </div>

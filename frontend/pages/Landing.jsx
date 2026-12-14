@@ -1,4 +1,5 @@
 import React from "react";
+import { workshopCapacity, workshopDates, workshopDateSummary } from "../../backend/lib/summit-event.mjs";
 
 export default function Landing() {
   return (
@@ -7,9 +8,9 @@ export default function Landing() {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#0b1028" />
-        <meta name="description" content="Exploring Agentic AI is an AI workshop on 19 December 2026 at KGiSL IIM Auditorium, hosted by the Department of Computer Science (MCA)." />
+        <meta name="description" content={`Exploring Agentic AI workshop at KGiSL IIM Auditorium. ${workshopDateSummary}. Hosted by the Department of Computer Science (MCA).`} />
         <meta property="og:title" content="Exploring Agentic AI" />
-        <meta property="og:description" content="AI workshop on 19 December 2026 at KGiSL IIM Auditorium. From Concepts to Real-World Applications." />
+        <meta property="og:description" content={`Exploring Agentic AI workshop at KGiSL IIM Auditorium. ${workshopDateSummary}.`} />
         <title>Exploring Agentic AI Workshop | KGiSL-IIM</title>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/fonts/fonts.css" />
@@ -32,20 +33,31 @@ export default function Landing() {
         <main id="event-main">
           <div className="hero">
             <div className="hero-copy wrap">
-              <p className="workshop-label">AI Workshop</p>
-              <h1><span className="hero-kicker">Exploring</span> <span className="hero-title">Agentic AI</span></h1>
-              <p className="hero-lead">From <strong>Concepts</strong> to Real-World Applications</p>
-              <dl className="event-facts">
-                <div><dt>Date</dt><dd data-event-date="">19&nbsp;December&nbsp;2026, Saturday</dd></div>
-                <div><dt>Time</dt><dd data-event-time="">10:00&nbsp;AM&nbsp;– 4:30&nbsp;PM</dd></div>
-                <div><dt>Venue</dt><dd data-event-venue="">KGiSL IIM Auditorium</dd></div>
-                <div><dt>Registration fee</dt><dd data-event-fee="">₹150</dd></div>
-              </dl>
-              <nav className="hero-actions" aria-label="Event navigation">
-                <a className="primary" href="/register">Register</a>
-                <a className="quiet-link" href="#agenda">See the agenda</a>
-                <a className="secondary" href="/organizer/sign-in">Organizer sign-in</a>
-              </nav>
+              <div className="hero-main">
+                <p className="workshop-label">AI Workshop</p>
+                <h1><span className="hero-kicker">Exploring</span> <span className="hero-title">Agentic AI</span></h1>
+                <p className="hero-lead">From <strong>Concepts</strong> to Real-World Applications</p>
+                <nav className="hero-actions" aria-label="Event navigation">
+                  <a className="primary" href="/register">Register</a>
+                  <a className="quiet-link" href="#agenda">See the agenda</a>
+                  <a className="quiet-link" href="/organizer/sign-in">Organizer sign-in</a>
+                </nav>
+                <dl className="event-facts">
+                  <div><dt>Time</dt><dd data-event-time="">10:00&nbsp;AM&nbsp;– 4:30&nbsp;PM</dd></div>
+                  <div><dt>Venue</dt><dd data-event-venue="">KGiSL IIM Auditorium</dd></div>
+                  <div><dt>Registration fee</dt><dd data-event-fee="">₹150</dd></div>
+                </dl>
+              </div>
+              <section className="event-schedule" id="workshop-dates" aria-labelledby="workshop-dates-title">
+                <h2 id="workshop-dates-title" data-event-date-label="">Workshop dates · Saturdays</h2>
+                <ul className="event-dates" role="list" data-event-dates="">
+                  {workshopDates.map(({ value, label }) => (
+                    <li key={value}><time dateTime={value}>{label}</time></li>
+                  ))}
+                </ul>
+                <p className="event-date-override" data-event-date="" hidden></p>
+                <p className="schedule-capacity">{workshopCapacity} slots per date</p>
+              </section>
             </div>
           </div>
 

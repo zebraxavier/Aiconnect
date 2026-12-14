@@ -1,3 +1,4 @@
+import { eventInfo, registrationDates, workshopDateLabel } from './summit-event.mjs';
 import { makeDailyPaymentWorkbook, makeDailyRegistrationWorkbook } from './summit-excel.mjs';
 import { insertOnce, statement } from './summit-http.mjs';
 import { digest, sendEmail } from './summit-providers.mjs';
@@ -52,8 +53,22 @@ function categorize(records, key, emptyLabel) {
   return [...groups.values()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en-IN'));
 }
 
+// Every scheduled date appears, in date order, with its verified (slot-holding) and confirmed counts.
+function workshopDateCounts(env, students) {
+  const groups = new Map(registrationDates(eventInfo(env)).map(({ value, label }) => [value, [label, 0, 0, 0]]));
+  for (const row of students) {
+    const key = row.workshop_date || '';
+    if (!groups.has(key)) groups.set(key, [key ? workshopDateLabel(key) : 'Date not chosen', 0, 0, 0]);
+    const group = groups.get(key);
+    group[1]++;
+    if (row.email_verified) group[2]++;
+    if (row.status === 'confirmed') group[3]++;
+  }
+  return [...groups.values()].filter((group, index) => index < registrationDates(eventInfo(env)).length || group[1]);
+}
+
 async function prepareRun(env, config, cutoff, now) {
-  const studentColumns = 'id, name, college, department, degree, phone, email, address, interest, email_verified, status';
+  const studentColumns = 'id, name, college, department, degree, phone, email, address, interest, workshop_date, email_verified, status';
   const [payments, registrations] = await env.DB.batch([
     statement(env, `SELECT name, phone, proof_key, payment_reference FROM (
       SELECT name, phone, proof_key, payment_reference, submitted_at, id,
@@ -77,7 +92,7 @@ async function prepareRun(env, config, cutoff, now) {
   const students = registrations.results;
   const colleges = categorize(students, 'college', 'College not recorded');
   const departments = categorize(students, 'department', 'Department not recorded');
-  const registrationWorkbook = makeDailyRegistrationWorkbook(students, colleges, departments);
+  const registrationWorkbook = makeDailyRegistrationWorkbook(students, colleges, departments, workshopDateCounts(env, students));
   const [paymentBytes, registrationBytes] = await Promise.all([paymentWorkbook.arrayBuffer(), registrationWorkbook.arrayBuffer()]);
   await env.DB.batch([
     statement(env, `UPDATE daily_report_runs SET prepared_at=?, payment_workbook=?, registration_workbook=?, payment_count=?, registration_count=?, recipients=?
@@ -95,7 +110,7 @@ async function deliverRun(env, config, run) {
   const text = [
     'The daily workshop reports are attached.',
     `Payment proofs: ${run.payment_count} from ${displayDate.format(cutoff - day)} to ${displayDate.format(cutoff)} IST.`,
-    `Registrations: ${run.registration_count} as of ${displayDate.format(cutoff)} IST, with student details and college and department counts.`,
+    `Registrations: ${run.registration_count} as of ${displayDate.format(cutoff)} IST, with student details and college, department and workshop date counts.`,
   ].join('\n\n');
   const attachments = [
     { filename: `payment-proofs-${date}.xlsx`, content: Buffer.from(run.payment_workbook) },

@@ -12,6 +12,7 @@ export const registrations = sqliteTable('registrations', {
   address: text().notNull(),
   email: text().notNull(),
   phone: text().notNull(),
+  workshop_date: text(),
   email_verified: integer().notNull().default(0),
   phone_verified: integer().notNull().default(0),
   status: text().notNull().default('unpaid'),
@@ -31,6 +32,7 @@ export const registrations = sqliteTable('registrations', {
 }, table => [
   index('registrations_created').on(table.created_at),
   index('registrations_status').on(table.status),
+  index('registrations_workshop_date').on(table.workshop_date),
   index('registrations_email_normalized').on(sql`lower(trim(${table.email}))`),
 ]);
 

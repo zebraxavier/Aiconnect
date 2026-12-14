@@ -1,4 +1,4 @@
-import { eventInfo } from './summit-event.mjs';
+import { eventInfo, registrationDates, workshopDateLabel } from './summit-event.mjs';
 import { HttpError, client, consumeLimit, cookie, cookieValue, insertOnce, json, readJson, statement } from './summit-http.mjs';
 import { digest, equal, sendEmail, signature } from './summit-providers.mjs';
 import { makeWorkbook } from './summit-excel.mjs';
@@ -9,7 +9,8 @@ const duration = 8 * 60 * 60;
 export const organizerPasswordMinLength = 10;
 const interests = new Set(['AI & Data Science', 'Software Development', 'Cybersecurity', 'Robotics & Engineering', 'Design & Product', 'Entrepreneurship', 'Other']);
 const statuses = new Set(['unpaid', 'review', 'needs_update', 'confirmed']);
-const columns = 'id, name, college, department, degree, interest, address, email, phone, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
+const columns = 'id, name, college, department, degree, interest, address, email, phone, workshop_date, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
+const organizerRecord = row => ({ ...row, workshop_date_label: workshopDateLabel(row.workshop_date) });
 
 export function organizerEnabled(env) {
   return env.ADMIN_PASSWORD?.length >= organizerPasswordMinLength && env.ADMIN_PASSWORD.length <= 256 && env.APP_SECRET?.length >= 32;
@@ -57,6 +58,9 @@ async function list(request, env) {
   const search = (params.get('q') || '').trim().slice(0, 100);
   const status = statuses.has(params.get('status')) ? params.get('status') : '';
   const interest = interests.has(params.get('interest')) ? params.get('interest') : '';
+  const workshopDate = (params.get('workshopDate') || '').slice(0, 120);
+  const dateWhere = workshopDate ? ' WHERE workshop_date = ?' : '';
+  const dateValues = workshopDate ? [workshopDate] : [];
   const page = Math.min(100_000, Math.max(1, Math.floor(Number(params.get('page')) || 1)));
   const filter = [];
   const values = [];
@@ -72,16 +76,29 @@ async function list(request, env) {
     filter.push("instr(lower(concat_ws('\x1f', name, college, department, email, phone, id, payment_reference)), lower(?)) > 0");
     values.push(search);
   }
-  const where = filter.length ? ` WHERE ${filter.join(' AND ')}` : '';
+  const where = dateWhere + (filter.length ? `${dateWhere ? ' AND ' : ' WHERE '}${filter.join(' AND ')}` : '');
   // The review queue is first come, first served.
   const order = status === 'review' ? 'submitted_at ASC, id ASC' : 'created_at DESC, id DESC';
-  const results = await env.DB.batch([
-    statement(env, `SELECT ${columns} FROM registrations${where} ORDER BY ${order} LIMIT 25 OFFSET ${(page - 1) * 25}`, ...values),
-    statement(env, `SELECT count(*) AS count FROM registrations${where}`, ...values),
-    statement(env, 'SELECT status, count(*) AS count FROM registrations GROUP BY status'),
-    statement(env, 'SELECT interest, count(*) AS count FROM registrations GROUP BY interest'),
+  const [rows, total, statusCounts, interestCounts, dateCounts] = await env.DB.batch([
+    statement(env, `SELECT ${columns} FROM registrations${where} ORDER BY ${order} LIMIT 25 OFFSET ${(page - 1) * 25}`, ...dateValues, ...values),
+    statement(env, `SELECT count(*) AS count FROM registrations${where}`, ...dateValues, ...values),
+    statement(env, `SELECT status, count(*) AS count FROM registrations${dateWhere} GROUP BY status`, ...dateValues),
+    statement(env, `SELECT interest, count(*) AS count FROM registrations${dateWhere} GROUP BY interest`, ...dateValues),
+    statement(env, 'SELECT workshop_date, count(*) AS count FROM registrations WHERE workshop_date IS NOT NULL GROUP BY workshop_date ORDER BY workshop_date'),
   ]);
-  return json({ registrations: results[0].results, total: results[1].results[0].count, counts: Object.fromEntries(results[2].results.map(row => [row.status, row.count])), interests: Object.fromEntries(results[3].results.map(row => [row.interest, row.count])), page });
+  const workshopDates = new Map(registrationDates(eventInfo(env)).map(date => [date.value, { ...date, count: 0 }]));
+  for (const { workshop_date: value, count } of dateCounts.results) {
+    workshopDates.set(value, { value, label: workshopDates.get(value)?.label || workshopDateLabel(value), count });
+  }
+  if (workshopDate && !workshopDates.has(workshopDate)) {
+    workshopDates.set(workshopDate, { value: workshopDate, label: workshopDateLabel(workshopDate), count: 0 });
+  }
+  return json({
+    registrations: rows.results.map(organizerRecord), total: total.results[0].count,
+    counts: Object.fromEntries(statusCounts.results.map(row => [row.status, row.count])),
+    interests: Object.fromEntries(interestCounts.results.map(row => [row.interest, row.count])),
+    workshopDates: [...workshopDates.values()], page,
+  });
 }
 
 function reviewEmail(env, row, requestUrl) {
@@ -100,7 +117,9 @@ function reviewEmail(env, row, requestUrl) {
     `Registration reference: ${row.id}`,
     row.payment_fee && `Payment amount: ${row.payment_fee}`,
     row.payment_reference && `UPI transaction reference (UTR): ${row.payment_reference}`,
-    `Date: ${event.date}`,
+    row.workshop_date || !event.dates
+      ? `Date: ${workshopDateLabel(row.workshop_date) || event.date}`
+      : `Workshop dates (Saturdays): ${event.dates.map(({ label }) => label).join(', ')}`,
     `Time: ${event.time}`,
     `Venue: ${event.venue}`,
     `Questions: ${event.contact}`,
@@ -166,7 +185,7 @@ async function review(request, env, id) {
   if (row.status === expectedStatus) await deliverReviewEmail(env, row, request.url);
   const updated = await statement(env, `SELECT ${columns} FROM registrations WHERE id=?`, id).first();
   if (!updated) throw new HttpError(404, 'This registration is no longer available.');
-  return json({ registration: updated });
+  return json({ registration: organizerRecord(updated) });
 }
 
 export async function admin(request, env, path) {
@@ -177,7 +196,7 @@ export async function admin(request, env, path) {
   if (path === '/admin/session' && method === 'DELETE') return json({ authenticated: false }, 200, { 'Set-Cookie': cookie(request, adminCookie, '', 0) });
   if (path === '/admin/list' && method === 'GET') return list(request, env);
   if (path === '/admin/export' && method === 'GET') {
-    const exportColumns = 'id, name, address, college, department, degree, phone, email, interest, email_verified, status, proof_key, proof_type, payment_reference, submitted_at, mail_state';
+    const exportColumns = 'id, name, address, college, department, degree, phone, email, interest, workshop_date, email_verified, status, proof_key, proof_type, payment_reference, submitted_at, mail_state';
     const { results } = await statement(env, `
       WITH ranked AS (
         SELECT ${exportColumns}, created_at,

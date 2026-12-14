@@ -8,7 +8,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
-import { settings } from '../backend/lib/summit-api.mjs';
+import { handleSummit, settings } from '../backend/lib/summit-api.mjs';
 import { dailyReportSettings, runDailyReports } from '../backend/lib/summit-daily-reports.mjs';
 import { openStorage, productionDatabase } from '../backend/storage.mjs';
 
@@ -42,8 +42,10 @@ before(async () => {
       ...process.env, SUMMIT_PORT: '0', SUMMIT_DATA_DIR: data, SUMMIT_OTP_IP_LIMIT: '60',
       ADMIN_PASSWORD: organizerPassword, APP_SECRET: 'isolated-secret-for-standalone-tests',
       SMTP_HOST: '', RESEND_API_KEY: 'mock-mail-key', MAIL_FROM: 'Workshop <workshop@example.test>',
-      PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150', EVENT_DATE: '12 March 2027', EVENT_VENUE: 'Test Hall',
+      PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150', EVENT_DATE: '', EVENT_VENUE: 'Test Hall',
       TEST_MAIL_PATH: mailPath, TEST_MAIL_REJECT_FILE: rejectMailFile, TEST_CONFIRMATION_GATE: '',
+      // Pin the booking clock before the first workshop so every date is open.
+      SUMMIT_TEST_NOW: '2026-12-14T12:00:00+05:30',
     },
   });
   base = await new Promise((resolve, reject) => {
@@ -76,7 +78,7 @@ function browser() {
   };
 }
 
-const student = { name: 'Test Student', college: 'Test College', degree: 'B.E.', department: 'Electronics', interest: 'Cybersecurity', address: '1 Test Street', email: 'student@example.com', phone: '98765 43210' };
+const student = { name: 'Test Student', college: 'Test College', degree: 'B.E.', department: 'Electronics', interest: 'Cybersecurity', address: '1 Test Street', email: 'student@example.com', phone: '98765 43210', workshopDate: '2026-12-19' };
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
 function proofForm(bytes = png, type = 'image/png', reference = '123456789010') {
@@ -152,9 +154,29 @@ test('unknown pages return a 404 page and guests cannot reach the dashboard', as
   for (const path of ['session', 'list', 'export']) assert.equal((await visit(`/api/summit/admin/${path}`)).status, 401, path);
 });
 
+test('the event page renders all nine workshop dates in order without JavaScript', async () => {
+  const response = await browser()('/');
+  const html = await response.text();
+  assert.match(html, /Workshop dates · Saturdays/);
+  const dates = [...html.matchAll(/<time dateTime="([\d-]+)">([^<]+)<\/time>/gi)];
+  assert.deepEqual(dates.map(([, value, label]) => [value, label]), [
+    ['2026-12-19', '19 Dec 2026'],
+    ['2027-01-09', '9 Jan 2027'],
+    ['2027-01-23', '23 Jan 2027'],
+    ['2027-01-30', '30 Jan 2027'],
+    ['2027-02-06', '6 Feb 2027'],
+    ['2027-02-13', '13 Feb 2027'],
+    ['2027-02-20', '20 Feb 2027'],
+    ['2027-02-27', '27 Feb 2027'],
+    ['2027-03-06', '6 Mar 2027'],
+  ]);
+});
+
 test('event details are public and do not start a registration session', async () => {
   const response = await browser()('/api/summit/event');
-  assert.deepEqual(await response.json(), { name: 'Exploring Agentic AI', date: '12 March 2027', time: '10:00 AM – 4:30 PM', venue: 'Test Hall', contact: 'Mrs. R. Gomathi, +91 87540 98868', fee: '₹150' });
+  const { dates, ...event } = await response.json();
+  assert.equal(dates.length, 9);
+  assert.deepEqual(event, { name: 'Exploring Agentic AI', date: '9 Saturdays, 19 Dec 2026 – 6 Mar 2027', time: '10:00 AM – 4:30 PM', venue: 'Test Hall', contact: 'Mrs. R. Gomathi, +91 87540 98868', fee: '₹150' });
   assert.equal(response.headers.getSetCookie().length, 0);
 });
 
@@ -307,7 +329,7 @@ test('pay later, proof, replacement request, approval, email and export', async 
   const mail = await sentEmail(`summit-confirmation-${registration.id}`);
   assert.deepEqual(mail.to, [student.email]);
   assert.match(mail.text, /Payment amount: ₹150\nUPI transaction reference \(UTR\): 123456789010\n/);
-  assert.match(mail.text, /Date: 12 March 2027\nTime: 10:00 AM – 4:30 PM\nVenue: Test Hall\n/);
+  assert.match(mail.text, /Date: 19 Dec 2026\nTime: 10:00 AM – 4:30 PM\nVenue: Test Hall\n/);
   const workbook = new Uint8Array(await (await admin('/api/summit/admin/export')).arrayBuffer());
   assert.deepEqual([...workbook.subarray(0, 2)], [0x50, 0x4b]);
 });
@@ -344,9 +366,10 @@ test('another student can use the same browser, but each payment needs a distinc
   assert.equal((await admin(`/api/summit/admin/${first.id}/proof`)).status, 200);
 });
 
-test('organizer filters by track and reviews the oldest submission first', async () => {
-  for (const [index, interest] of [[1, 'Entrepreneurship'], [2, 'Entrepreneurship']]) {
-    const visit = await payReady({ ...student, name: `Queue ${index}`, interest, email: `queue${index}@example.com`, phone: `987650010${index}` });
+test('organizer filters by workshop date and track while keeping the oldest submission first', async () => {
+  const laterDate = '2027-01-09';
+  for (const [index, workshopDate] of [[1, student.workshopDate], [2, laterDate]]) {
+    const visit = await payReady({ ...student, name: `Queue ${index}`, interest: 'Entrepreneurship', workshopDate, email: `queue${index}@example.com`, phone: `987650010${index}` });
     await visit('/api/summit/proof', { body: proofForm(Uint8Array.from([...png, index]), 'image/png', `12345678902${index}`) });
   }
   const admin = await organizer();
@@ -354,6 +377,21 @@ test('organizer filters by track and reviews the oldest submission first', async
   const result = await (await admin(`/api/summit/admin/list?${query}`)).json();
   assert.deepEqual(result.registrations.map(row => row.name), ['Queue 1', 'Queue 2']);
   assert.equal(result.interests.Entrepreneurship, 2);
+  assert.match(await (await admin('/admin')).text(), /<select id="workshop-date"><option value="">All dates/);
+
+  query.set('workshopDate', laterDate);
+  const filtered = await (await admin(`/api/summit/admin/list?${query}`)).json();
+  assert.equal(filtered.total, 1);
+  assert.deepEqual(filtered.registrations.map(row => row.name), ['Queue 2']);
+  assert.equal(filtered.counts.review, 1);
+  assert.equal(filtered.interests.Entrepreneurship, 1);
+  assert.deepEqual(filtered.workshopDates.find(date => date.value === laterDate), { value: laterDate, label: '9 Jan 2027', count: 1 });
+
+  query.set('workshopDate', '2027-01-23');
+  const empty = await (await admin(`/api/summit/admin/list?${query}`)).json();
+  assert.equal(empty.total, 0);
+  assert.deepEqual(empty.registrations, []);
+  assert.equal(empty.workshopDates.find(date => date.value === '2027-01-23').count, 0);
 });
 
 function workbookPart(bytes, name) {
@@ -432,7 +470,12 @@ test('daily 9 AM IST reports separate payment windows, aggregate all registratio
   assert.equal((await sharp(workbookPart(paymentAttachment, 'xl/media/screenshot-1.jpg')).metadata()).width, 302);
   const details = workbookPart(registrationAttachment, sheet1).toString();
   assert.match(workbookPart(registrationAttachment, 'xl/workbook.xml').toString(), /Student details.*College counts.*Department counts/);
-  assert.match(details, /<autoFilter ref="A1:K4"/);
+  assert.match(details, /<autoFilter ref="A1:L4"/);
+  assert.match(workbookPart(registrationAttachment, 'xl/workbook.xml').toString(), /Department counts.*Workshop date counts/);
+  const dateCounts = workbookPart(registrationAttachment, 'xl/worksheets/sheet4.xml').toString();
+  assert.match(dateCounts, /19 Dec 2026<\/t><\/is><\/c><c t="n"><v>0<\/v>/);
+  assert.match(dateCounts, /6 Mar 2027/);
+  assert.match(dateCounts, /Date not chosen<\/t><\/is><\/c><c t="n"><v>3<\/v>/);
   assert.match(details, /<t xml:space="preserve">Department<\/t>/);
   assert.match(details, /Pending registration.*?Example College.*?Computer Science.*?draft@example.test.*?Test Street/s);
   assert.match(details, /Department not recorded/);
@@ -510,10 +553,10 @@ test('Excel exports one row per email, with payment screenshots attached to the 
   assert.deepEqual(columns, [
     'Registration reference', 'Full name', 'Address', 'College / University', 'Department', 'Degree', 'Mobile', 'Email',
     'Field of interest', 'Email verified', 'Payment status', 'Payment proof (screenshot)', 'UTR number',
-    'Proof submitted (IST)', 'Approval status', 'Approval email sent',
+    'Proof submitted (IST)', 'Approval status', 'Approval email sent', 'Workshop date',
   ]);
   assert.match(sheet, /<pane ySplit="1" topLeftCell="A2"/);
-  assert.match(sheet, new RegExp(`<autoFilter ref="A1:P${rows.length + 1}"`));
+  assert.match(sheet, new RegExp(`<autoFilter ref="A1:Q${rows.length + 1}"`));
   assert.match(sheet, /<drawing r:id="rId1"\/>/);
   assert.equal(new Set(rows.map(row => row[columns.indexOf('Email')])).size, rows.length);
   assert.equal(rows.filter(row => row[columns.indexOf('Full name')].startsWith('Export Student ')).length, 26);
@@ -531,6 +574,7 @@ test('Excel exports one row per email, with payment screenshots attached to the 
   assert.equal(deferred['Payment status'], 'Unpaid');
   assert.equal(deferred['Approval status'], 'Not approved');
   assert.equal(deferred['Approval email sent'], 'Not sent');
+  assert.equal(deferred['Workshop date'], '19 Dec 2026');
   assert.equal(deferred['Payment proof (screenshot)'], '');
   assert.equal(deferred['Proof submitted (IST)'], '');
   assert.equal(byEmail('export2@example.com')['Email verified'], 'No');
@@ -593,4 +637,116 @@ test('sign-out ends the organizer session', async () => {
   const admin = await organizer();
   assert.equal((await admin('/api/summit/admin/session', { method: 'DELETE' })).status, 200);
   assert.equal((await admin('/admin')).status, 404);
+});
+
+test('only verified students hold workshop slots, and the last slot goes to one student', async () => {
+  const path = '/api/summit/registration';
+  const busyDate = '2027-03-06';
+  const otherDate = '2027-02-27';
+  const select = await (await browser()('/register')).text();
+  assert.match(select, /<select[^>]*name="workshopDate"[^>]*required/);
+
+  const db = new DatabaseSync(join(data, 'registrations.sqlite'));
+  try {
+    const insert = db.prepare(`INSERT INTO registrations (id, session_hash, name, college, degree, interest, address, email, phone, workshop_date, email_verified, created_at, updated_at)
+      VALUES (?, ?, 'Slot holder', 'Example College', 'MCA', 'Cybersecurity', 'Example Street', ?, '+919876512345', ?, ?, 1000, 1000)`);
+    db.exec('BEGIN');
+    for (let index = 0; index < 149; index++) insert.run(`slot-${index}`, `slot-session-${index}`, `slot-${index}@example.test`, busyDate, 1);
+    // Abandoned drafts must not use up slots.
+    for (let index = 0; index < 5; index++) insert.run(`draft-${index}`, `draft-session-${index}`, `draft-${index}@example.test`, busyDate, 0);
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+
+  const applicants = [browser(), browser()];
+  const forms = applicants.map((_, index) => ({ ...student, email: `last-slot-${index}@example.test`, workshopDate: busyDate }));
+  const { workshopSlots } = await (await applicants[0](path)).json();
+  assert.equal(workshopSlots.find(date => date.value === busyDate).remaining, 1);
+  assert.equal(workshopSlots.find(date => date.value === otherDate).remaining, 150);
+  assert.equal(workshopSlots.find(date => date.value === busyDate).closed, false);
+  for (const workshopDate of ['', '2027-01-16']) {
+    const invalid = await applicants[0](path, { body: { ...forms[0], workshopDate } });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).field, 'workshopDate');
+  }
+
+  // Both drafts save; the slot is claimed when the email is verified.
+  for (const [index, visit] of applicants.entries()) assert.equal((await visit(path, { body: forms[index] })).status, 200);
+  const codes = [];
+  for (const visit of applicants) codes.push((await sendVerification(visit)).code);
+  const results = await Promise.all(applicants.map((visit, index) => visit('/api/summit/otp/email/verify', { body: { code: codes[index] } })));
+  assert.deepEqual(results.map(response => response.status).sort(), [200, 409]);
+  const winner = results.findIndex(response => response.status === 200);
+  const loser = 1 - winner;
+  const refusal = await results[loser].json();
+  assert.match(refusal.error, /Slots booked/);
+  assert.equal(refusal.field, 'workshopDate');
+  assert.equal(refusal.workshopSlots.find(date => date.value === busyDate).remaining, 0);
+  assert.equal((await results[winner].json()).registration.workshopDate, busyDate);
+
+  // The winner can keep editing; a full date blocks new drafts and new OTP requests.
+  assert.equal((await applicants[winner](path, { body: { ...forms[winner], name: 'Updated name' } })).status, 200);
+  const late = browser();
+  await late(path);
+  const lateSave = await late(path, { body: { ...forms[0], email: 'late@example.test' } });
+  assert.equal(lateSave.status, 409);
+  assert.match((await lateSave.json()).error, /Slots booked/);
+  assert.equal((await applicants[loser]('/api/summit/otp/email/send', { body: {} })).status, 409);
+
+  // The loser keeps the same code, moves to another date and verifies.
+  assert.equal((await applicants[loser](path, { body: { ...forms[loser], workshopDate: otherDate } })).status, 200);
+  const verified = await applicants[loser]('/api/summit/otp/email/verify', { body: { code: codes[loser] } });
+  assert.equal(verified.status, 200);
+  assert.equal((await verified.json()).registration.emailVerified, true);
+  assert.equal((await applicants[loser](path, { body: forms[loser] })).status, 409);
+  assert.equal((await (await applicants[loser](path)).json()).registration.workshopDate, otherDate);
+  assert.equal((await applicants[winner](path, { body: { ...forms[winner], workshopDate: otherDate } })).status, 200);
+  assert.equal((await applicants[loser](path, { body: forms[loser] })).status, 200);
+});
+
+test('booking for a workshop date closes at midnight IST on the day, including for unpaid students', async t => {
+  const storageDir = await mkdtemp(join(tmpdir(), 'summit-closing-'));
+  const storage = await openStorage(storageDir, join(root, 'backend/migrations'));
+  t.after(async () => { await storage.close(); await rm(storageDir, { recursive: true, force: true }); });
+  let now = Date.parse('2026-12-18T23:59:59+05:30');
+  const codes = [];
+  const env = {
+    DB: storage.db, BUCKET: storage.bucket, OTP_IP_LIMIT: 60, APP_SECRET: 'isolated-secret-for-closing-tests', PAYMENT_AMOUNT: '150', BUNDLED_PAYMENT_QR: 'data:image/png;base64,iVBORw0KGgo=',
+    NOW: () => now, async SMTP_SEND(message) { codes.push(message.text.match(/code is (\d{6})\./)[1]); },
+  };
+  let jar = '';
+  const visit = async (path, body) => {
+    const isForm = body instanceof FormData;
+    const response = await handleSummit(new Request(`http://local/api/summit${path}`, {
+      method: body === undefined ? 'GET' : 'POST', body: isForm || body === undefined ? body : JSON.stringify(body),
+      headers: { ...(jar && { Cookie: jar }), ...(!isForm && body !== undefined && { 'Content-Type': 'application/json' }) },
+    }), env);
+    for (const line of response.headers.getSetCookie()) jar = line.split(';')[0];
+    return { status: response.status, ...(await response.json()) };
+  };
+  const firstDate = '2026-12-19';
+  await visit('/registration');
+  assert.equal((await visit('/registration', { ...student, email: 'closing@example.test', workshopDate: firstDate })).status, 200);
+  assert.equal((await visit('/otp/email/send', {})).status, 200);
+  assert.equal((await visit('/otp/email/verify', { code: codes.at(-1) })).registration.emailVerified, true);
+
+  now = Date.parse('2026-12-19T00:00:00+05:30');
+  const { workshopSlots } = await visit('/registration');
+  assert.equal(workshopSlots.find(date => date.value === firstDate).closed, true);
+  assert.equal(workshopSlots.find(date => date.value === '2027-01-09').closed, false);
+  const editing = await visit('/registration', { ...student, email: 'closing@example.test', workshopDate: firstDate });
+  assert.equal(editing.status, 409);
+  assert.match(editing.error, /closed/);
+  const proof = await visit('/proof', proofForm());
+  assert.equal(proof.status, 409);
+  assert.match(proof.error, /closed/);
+  const moved = await visit('/registration', { ...student, email: 'closing@example.test', workshopDate: '2027-01-09' });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.registration.emailVerified, true);
+  assert.equal((await visit('/proof', proofForm())).registration.status, 'review');
+
+  jar = '';
+  await visit('/registration');
+  assert.equal((await visit('/registration', { ...student, email: 'too-late@example.test', workshopDate: firstDate })).status, 409);
 });

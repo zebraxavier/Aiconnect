@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import sharp from 'sharp';
+import { bookingOpen, workshopDates } from '../backend/lib/summit-event.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const domain = 'workshop.example.test';
@@ -28,7 +29,7 @@ const config = {
   SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '',
   SUMMIT_DAILY_REPORT_RECIPIENTS: '',
   MAIL_FROM: 'Workshop <workshop@example.test>', RESEND_API_KEY: 'mock-mail-key',
-  PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150',
+  PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150', EVENT_DATE: '',
 };
 
 test('production catches invalid settings before starting', () => {
@@ -180,7 +181,7 @@ test('production keeps data private and completes workshop registration and both
     assert.match(empty.headers['set-cookie'][0], /; HttpOnly; SameSite=Lax; Secure/);
     assert.equal(JSON.parse(empty.text).settings.qr, undefined);
 
-    const details = { name: 'Workshop Student', college: 'Example College', degree: 'MCA', department: 'Computer Science', address: 'Example Street', phone: '9876500123', email: 'student@example.test', interest: 'AI & Data Science' };
+    const details = { name: 'Workshop Student', college: 'Example College', degree: 'MCA', department: 'Computer Science', address: 'Example Street', phone: '9876500123', email: 'student@example.test', interest: 'AI & Data Science', workshopDate: workshopDates.find(date => bookingOpen(date.value, Date.now()))?.value };
     const saved = await post(student, '/api/summit/registration', details);
     assert.equal(saved.status, 200);
     const id = JSON.parse(saved.text).registration.id;

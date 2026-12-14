@@ -56,6 +56,15 @@ export async function openMysql(config) {
     for (const query of schema.split(';').map(part => part.trim()).filter(Boolean)) {
       await pool.query(query);
     }
+    const [columns] = await pool.query("SHOW COLUMNS FROM registrations LIKE 'workshop_date'");
+    if (!columns.length) {
+      try {
+        await pool.query('ALTER TABLE registrations ADD COLUMN workshop_date VARCHAR(120), ADD INDEX registrations_workshop_date (workshop_date)');
+      } catch (error) {
+        // Another app process may have applied the same upgrade during startup.
+        if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+      }
+    }
   } catch (error) {
     await pool.end();
     if (error.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED') {
@@ -69,7 +78,7 @@ export async function openMysql(config) {
   const db = {
     dialect: 'mysql',
     prepare: query => new Statement(pool, query),
-    async batch(statements, { paymentReview = false } = {}) {
+    async batch(statements, { paymentReview = false, workshopSlots = false } = {}) {
       const connection = await pool.getConnection();
       try {
         if (statements.some(statement => !/^\s*SELECT\b/i.test(statement.query))) {
@@ -78,6 +87,7 @@ export async function openMysql(config) {
         await connection.beginTransaction();
         // Payment checks span registrations and proofs. Serialize those writes across app processes.
         if (paymentReview) await connection.query("SELECT name FROM summit_locks WHERE name='payment_review' FOR UPDATE");
+        if (workshopSlots) await connection.query("SELECT name FROM summit_locks WHERE name='workshop_slots' FOR UPDATE");
         const results = [];
         for (const statement of statements) {
           const read = /^\s*SELECT\b/i.test(statement.query);

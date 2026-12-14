@@ -258,7 +258,7 @@ function fitText(ctx, text, x, y, { width, size, weight, family, lineHeight, max
   return y + Math.min(lines.length, maxLines) * current * lineHeight;
 }
 
-export async function passImage({ name, college, degree, interest, id }) {
+export async function passImage({ name, college, degree, interest, id, workshopDateLabel }) {
   await document.fonts.ready;
   const canvas = document.createElement('canvas');
   canvas.width = 1080;
@@ -294,5 +294,10 @@ export async function passImage({ name, college, degree, interest, id }) {
   ctx.fillText(track.label, 130, 1300);
   ctx.font = `600 44px ${tone('mono')}`;
   ctx.fillText(id, 130, 1350);
+  if (workshopDateLabel) {
+    ctx.textAlign = 'right';
+    ctx.font = `700 34px ${body}`;
+    ctx.fillText(workshopDateLabel, 950, 1354, 380);
+  }
   return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('The pass image could not be created.'))), 'image/png'));
 }

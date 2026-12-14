@@ -6,6 +6,8 @@ const detailsForm = $('#details');
 const paymentForm = $('#payment');
 const pass = mountPass($('[data-pass]'));
 const email = $('#field-email');
+const workshopDate = $('#field-workshopDate');
+const defaultDateNote = $('#workshop-date-note').textContent;
 const sendOtp = $('#send-email-otp');
 const verifyOtp = $('#verify-email-otp');
 const emailCode = $('#email-code');
@@ -21,6 +23,8 @@ let previewUrl = '';
 let started = false;
 let detailsBusy = false;
 let paymentBusy = false;
+let availableDates = [];
+let eventDateSummary = $('[data-event-date]').textContent;
 
 async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const isForm = body instanceof FormData;
@@ -36,6 +40,7 @@ async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   if (!response.ok) {
     const error = new Error(data.error || 'Something went wrong. Please try again.');
     error.field = data.field;
+    error.workshopSlots = data.workshopSlots;
     throw error;
   }
   return data;
@@ -72,6 +77,7 @@ function show(view) {
 function syncPass() {
   if (!registration) return;
   const { name, college, degree, interest, id, status } = registration;
+  $('[data-event-date]').textContent = registration.workshopDateLabel || eventDateSummary;
   pass.update({ name, college, degree, interest, id, status: registration.emailVerified ? statusNames[status] : 'Verify email' });
 }
 
@@ -84,6 +90,10 @@ function rememberRegistration(data) {
   registration = data.registration;
   $('#new-registration-actions').hidden = !registration;
   if (data.settings) settings = data.settings;
+  if (data.workshopSlots) {
+    availableDates = data.workshopSlots;
+    renderWorkshopDates(registration?.workshopDate || workshopDate.value);
+  }
   resendAt = Date.now() + (registration?.emailResendIn || 0);
 }
 
@@ -98,6 +108,24 @@ $('#new-registration').addEventListener('click', event => {
 });
 
 const matchesEmail = () => registration?.email === email.value.trim().toLowerCase();
+
+function renderWorkshopDates(selected = workshopDate.value) {
+  const ownedDate = (matchesEmail() || !registration?.emailVerified) && registration?.workshopDate;
+  const options = availableDates.map(({ value, label, remaining, closed }) => {
+    const full = remaining === 0 && value !== ownedDate;
+    const option = new Option(closed ? `${label} — Booking closed` : full ? `${label} — Slots booked` : label, value);
+    option.disabled = closed || full;
+    if (closed) option.dataset.closed = '';
+    return option;
+  });
+  if (ownedDate && !options.some(option => option.value === ownedDate)) {
+    options.push(new Option(registration.workshopDateLabel, ownedDate));
+  }
+  workshopDate.replaceChildren(new Option('Choose one workshop date', ''), ...options);
+  workshopDate.value = options.some(option => option.value === selected) ? selected : '';
+  $('#workshop-date-note').textContent = options.length && options.every(option => option.disabled)
+    ? 'No workshop dates are open for booking.' : defaultDateNote;
+}
 
 function renderEmailControls() {
   const matches = matchesEmail();
@@ -174,9 +202,13 @@ async function action(button, operation) {
   try {
     await operation();
   } catch (error) {
-    if (error.field === 'email' && currentView === 'details') {
-      paintFieldError('email', error.message);
-      email.focus();
+    if (['email', 'workshopDate'].includes(error.field) && currentView === 'details') {
+      if (error.workshopSlots) {
+        availableDates = error.workshopSlots;
+        renderWorkshopDates();
+      }
+      paintFieldError(error.field, error.message);
+      $(`#field-${error.field}`).focus();
     } else {
       notice(error.message, 'error');
     }
@@ -202,6 +234,7 @@ async function paymentAction(button, operation) {
 
 /* Student details */
 const messages = {
+  workshopDate: 'Choose one workshop date.',
   name: 'Enter your full name.', college: 'Enter your college or university.', degree: 'Enter your degree or programme.',
   department: 'Enter your department.',
   address: 'Enter your address.', email: 'Enter an email address like you@example.com.',
@@ -209,6 +242,8 @@ const messages = {
 };
 
 function fieldProblem(name) {
+  const chosenDate = name === 'workshopDate' && workshopDate.selectedOptions[0];
+  if (chosenDate?.disabled) return chosenDate.hasAttribute('data-closed') ? 'Booking for this date has closed. Choose another workshop date.' : 'Slots booked for this date. Choose another workshop date.';
   const value = String(new FormData(detailsForm).get(name) || '').trim();
   if (!value) return messages[name];
   if (name === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return messages.email;
@@ -226,7 +261,8 @@ function paintFieldError(name, problem) {
   if (!problem) {
     item?.remove();
     anchor.removeAttribute('aria-invalid');
-    anchor.removeAttribute('aria-describedby');
+    if (name === 'workshopDate') anchor.setAttribute('aria-describedby', 'workshop-date-note');
+    else anchor.removeAttribute('aria-describedby');
     return;
   }
   if (!item) {
@@ -237,7 +273,7 @@ function paintFieldError(name, problem) {
   }
   item.textContent = problem;
   if (name !== 'interest') anchor.setAttribute('aria-invalid', 'true');
-  anchor.setAttribute('aria-describedby', id);
+  anchor.setAttribute('aria-describedby', name === 'workshopDate' ? `workshop-date-note ${id}` : id);
 }
 
 function validateDetails() {
@@ -247,7 +283,7 @@ function validateDetails() {
     return problem;
   });
   // Focus follows the order on screen.
-  $$('input', detailsForm).find(control => broken.includes(control.name))?.focus();
+  $$('input, select', detailsForm).find(control => broken.includes(control.name))?.focus();
   return !broken.length;
 }
 
@@ -257,6 +293,7 @@ detailsForm.addEventListener('input', event => {
   if ($(`#error-${name}`)) paintFieldError(name, fieldProblem(name));
   if (['name', 'college', 'degree', 'interest'].includes(name)) paintTyped();
   if (name === 'email') {
+    renderWorkshopDates();
     emailCode.value = '';
     emailNote.hidden = true;
     if (registration) pass.update({ status: matchesEmail() && registration.emailVerified ? statusNames[registration.status] : 'Verify email' });
@@ -343,7 +380,7 @@ detailsForm.addEventListener('submit', event => {
 
 function fillDetails() {
   for (const name of Object.keys(messages)) {
-    detailsForm.elements.namedItem(name).value = registration[name];
+    detailsForm.elements.namedItem(name).value = registration[name] ?? '';
     paintFieldError(name, '');
   }
 }
@@ -444,6 +481,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 api('/registration').then(data => {
   rememberRegistration(data);
   if (data.event) {
+    eventDateSummary = data.event.date;
     for (const key of ['date', 'time', 'venue']) $(`[data-event-${key}]`).textContent = data.event[key];
     $('[data-event-contact]').textContent = `Questions: ${data.event.contact}`;
     $('[data-event-contact]').hidden = false;

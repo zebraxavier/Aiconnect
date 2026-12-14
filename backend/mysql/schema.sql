@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS registrations (
   email VARCHAR(254) NOT NULL,
   email_normalized VARCHAR(254) GENERATED ALWAYS AS (LOWER(TRIM(email))) STORED,
   phone VARCHAR(23) NOT NULL,
+  workshop_date VARCHAR(120),
   email_verified TINYINT NOT NULL DEFAULT 0,
   phone_verified TINYINT NOT NULL DEFAULT 0,
   status VARCHAR(16) NOT NULL DEFAULT 'unpaid',
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS registrations (
   UNIQUE KEY registrations_email_unique (email_normalized),
   KEY registrations_created (created_at),
   KEY registrations_status (status),
+  KEY registrations_workshop_date (workshop_date),
   KEY registrations_payment_reference (payment_reference)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
@@ -85,4 +87,4 @@ CREATE TABLE IF NOT EXISTS summit_locks (
   name VARCHAR(32) PRIMARY KEY
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
-INSERT INTO summit_locks (name) VALUES ('payment_review') ON DUPLICATE KEY UPDATE name = 'payment_review';
+INSERT IGNORE INTO summit_locks (name) VALUES ('payment_review'), ('workshop_slots');
