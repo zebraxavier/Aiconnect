@@ -186,8 +186,9 @@ test('production keeps data private and completes workshop registration and both
     assert.equal(saved.status, 200);
     const id = JSON.parse(saved.text).registration.id;
     const duplicate = await post(visitor(port), '/api/summit/registration', { ...details, email: details.email.toUpperCase() });
-    assert.equal(duplicate.status, 409);
-    assert.equal(JSON.parse(duplicate.text).field, 'email');
+    // An unverified draft never locks the email; only a verified registration owns it.
+    assert.equal(duplicate.status, 200);
+    assert.notEqual(JSON.parse(duplicate.text).registration.id, id);
     const otp = await post(student, '/api/summit/otp/email/send', {});
     assert.equal(otp.status, 200);
     assert.equal(JSON.parse(otp.text).demoCode, undefined);
@@ -212,7 +213,7 @@ test('production keeps data private and completes workshop registration and both
     assert.equal((await admin('/admin')).status, 200);
     const search = await admin('/api/summit/admin/list?q=WORKSHOP%20STUDENT');
     assert.equal(search.status, 200);
-    assert.equal(JSON.parse(search.text).registrations[0].id, id);
+    assert.ok(JSON.parse(search.text).registrations.some(row => row.id === id && row.status === 'review'));
     const stored = await admin(`${record}/proof`);
     assert.equal(stored.status, 200);
     assert.deepEqual(stored.bytes, receipt);

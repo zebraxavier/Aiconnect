@@ -88,6 +88,12 @@ export async function consumeLimit(env, key, maximum, window) {
   const cleanup = statement(env, 'DELETE FROM request_limits WHERE expires_at < ?', now - 86_400_000);
   const [result] = await env.DB.batch([insert, cleanup]);
   if (!result.meta.changes) throw new HttpError(429, 'Too many attempts. Please try again later.');
+  // Lets a caller give the hit back when the attempt failed on our side.
+  return async () => {
+    try {
+      await statement(env, 'UPDATE request_limits SET hits=hits-1 WHERE bucket=? AND hits>0', `${key}:${slot}`).run();
+    } catch { /* a missed refund only costs one attempt */ }
+  };
 }
 
 export function client(request) {

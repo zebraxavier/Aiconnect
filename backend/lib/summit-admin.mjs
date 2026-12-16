@@ -9,7 +9,7 @@ const duration = 8 * 60 * 60;
 export const organizerPasswordMinLength = 10;
 const interests = new Set(['AI & Data Science', 'Software Development', 'Cybersecurity', 'Robotics & Engineering', 'Design & Product', 'Entrepreneurship', 'Other']);
 const statuses = new Set(['unpaid', 'review', 'needs_update', 'confirmed']);
-const columns = 'id, name, college, department, degree, interest, address, email, phone, workshop_date, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
+const columns = 'id, name, college, department, degree, interest, address, email, phone, workshop_date, hold_expires_at, email_verified, status, deferred, proof_type, payment_reference, payment_fee, review_note, submitted_at, approved_at, mail_state, mail_sent_at, created_at, updated_at';
 const organizerRecord = row => ({ ...row, workshop_date_label: workshopDateLabel(row.workshop_date) });
 
 export function organizerEnabled(env) {

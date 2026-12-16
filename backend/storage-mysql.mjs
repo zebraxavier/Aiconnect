@@ -65,6 +65,34 @@ export async function openMysql(config) {
         if (error.code !== 'ER_DUP_FIELDNAME') throw error;
       }
     }
+    // Unpaid students hold a slot only until hold_expires_at. Existing ones get a fresh 48-hour hold.
+    const [holdColumn] = await pool.query("SHOW COLUMNS FROM registrations LIKE 'hold_expires_at'");
+    if (!holdColumn.length) {
+      try {
+        await pool.query('ALTER TABLE registrations ADD COLUMN hold_expires_at BIGINT AFTER workshop_date');
+        await pool.query("UPDATE registrations SET hold_expires_at = UNIX_TIMESTAMP() * 1000 + 172800000 WHERE email_verified = 1 AND status = 'unpaid' AND hold_expires_at IS NULL");
+      } catch (error) {
+        if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+      }
+    }
+    // Only verified registrations own an email, so drafts never lock an address.
+    const [verifiedEmail] = await pool.query("SHOW COLUMNS FROM registrations LIKE 'verified_email'");
+    if (!verifiedEmail.length) {
+      try {
+        await pool.query('ALTER TABLE registrations ADD COLUMN verified_email VARCHAR(254) GENERATED ALWAYS AS (IF(email_verified = 1, LOWER(TRIM(email)), NULL)) STORED AFTER email_verified, ADD UNIQUE KEY registrations_verified_email_unique (verified_email)');
+      } catch (error) {
+        // Another app process may have applied the same upgrade during startup.
+        if (!['ER_DUP_FIELDNAME', 'ER_DUP_KEYNAME'].includes(error.code)) throw error;
+      }
+    }
+    const [oldEmailKey] = await pool.query("SHOW INDEX FROM registrations WHERE Key_name='registrations_email_unique'");
+    if (oldEmailKey.length) {
+      try {
+        await pool.query('ALTER TABLE registrations DROP INDEX registrations_email_unique, ADD KEY registrations_email_normalized (email_normalized)');
+      } catch (error) {
+        if (!['ER_CANT_DROP_FIELD_OR_KEY', 'ER_DUP_KEYNAME'].includes(error.code)) throw error;
+      }
+    }
   } catch (error) {
     await pool.end();
     if (error.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED') {

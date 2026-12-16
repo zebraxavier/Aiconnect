@@ -35,6 +35,11 @@ function actionButton(label, className, handler) {
 }
 
 const when = value => (value ? new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+// Verified students who have not paid keep their slot only until the hold expires.
+const holdLabel = row => {
+  if (row.status !== 'unpaid' || !row.email_verified) return '';
+  return (row.hold_expires_at || 0) > Date.now() ? `Slot held until ${when(row.hold_expires_at)}` : 'Slot hold expired';
+};
 
 async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
   const response = await fetch(`/api/summit/admin/${path}`, {
@@ -149,6 +154,7 @@ function renderRecords(records) {
     const payment = element('td');
     payment.append(element('span', statusNames[row.status], `status-chip ${row.status}`));
     if (row.status === 'unpaid' && row.deferred) payment.append(element('small', 'Pay later selected'));
+    if (holdLabel(row)) payment.append(element('small', holdLabel(row)));
     if (row.status === 'review') payment.append(element('small', `Submitted ${when(row.submitted_at)}`));
     if (reviewMailLabels[row.status]) payment.append(element('small', `${reviewMailLabels[row.status]}: ${mailNames[row.mail_state]}`, row.mail_state === 'failed' ? 'mail-failed' : ''));
     const management = element('td');
@@ -262,7 +268,7 @@ function openRecord(row) {
   const information = element('div');
   const details = element('dl', '', 'record-details');
   const values = [
-    ['Payment', statusNames[row.status]], ['Payment verified', row.status === 'confirmed' ? 'Yes' : 'No'], ['Pay later', row.status === 'unpaid' ? (row.deferred ? 'Yes' : 'No') : ''],
+    ['Payment', statusNames[row.status]], ['Payment verified', row.status === 'confirmed' ? 'Yes' : 'No'], ['Pay later', row.status === 'unpaid' ? (row.deferred ? 'Yes' : 'No') : ''], ['Workshop slot', holdLabel(row)],
     ['Expected amount', row.payment_fee], ['UPI transaction reference (UTR)', row.payment_reference || (row.proof_type ? 'Unavailable' : '')],
     ['Reference', row.id], ['Workshop date', row.workshop_date_label || 'Not recorded'], ['College', row.college], ['Department', row.department || 'Not recorded'], ['Degree', row.degree], ['Field of interest', row.interest], ['Address', row.address],
     ['Email', `${row.email} (${row.email_verified ? 'verified' : 'verification pending'})`], ['Mobile', row.phone],

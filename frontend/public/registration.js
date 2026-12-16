@@ -154,7 +154,7 @@ function renderPayment() {
   if (settings.qr) saveQr.href = settings.qr;
   $('#payee').textContent = settings.payee ? `Pay to ${settings.payee}` : '';
   $('#payment-help').textContent = settings.qr
-    ? `Pay ${settings.fee} and check the payee name in your UPI app before you confirm.`
+    ? `Pay ${settings.fee} and check the payee name in your UPI app before you confirm. ${holdMessage()}`.trim()
     : 'The payment QR is not ready yet. Your registration is saved, so you can return later.';
   $('#upi-row').hidden = !settings.upiId;
   $('#upi-id').textContent = settings.upiId || '';
@@ -167,9 +167,18 @@ function renderPayment() {
   show('payment');
 }
 
+const holdTime = value => new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+// Unpaid students keep their slot only for a limited time, so tell them the deadline.
+function holdMessage() {
+  if (registration?.status !== 'unpaid' || registration.slotHeldUntil === null || registration.slotHeldUntil === undefined) return '';
+  if (registration.slotHoldExpired) return 'Your slot hold has expired. Pay now while slots remain, or choose another date if this one is full.';
+  return `Your slot is held until ${holdTime(registration.slotHeldUntil)} IST. Submit your payment before then or the slot may go to another student.`;
+}
+
 function renderStatus() {
   const byStatus = {
-    unpaid: ['Your details are saved', 'Open the registration page in the same browser within 30 days to complete your payment.'],
+    unpaid: ['Your details are saved', holdMessage() || 'Return to this page in the same browser to complete your payment.'],
     review: ['Payment under review', 'We received your screenshot. You’ll receive a confirmation email once an organizer verifies your payment.'],
     needs_update: ['A new screenshot is needed', registration.reviewNote || 'The organizer requested a new payment screenshot.'],
     confirmed: ['You’re in. Pass confirmed.', 'The organizer verified your payment. Save your pass image and keep your reference handy.'],
@@ -342,17 +351,28 @@ sendOtp.addEventListener('click', () => {
 
 async function verifyEmail() {
   if (verifyOtp.disabled) return;
+  let recovered = false;
   await detailsAction(verifyOtp, async () => {
+    let data;
     try {
-      rememberRegistration(await api('/otp/email/verify', { code: emailCode.value }));
+      data = await api('/otp/email/verify', { code: emailCode.value });
     } catch (error) {
       emailCode.select();
       throw error;
     }
+    rememberRegistration(data);
+    recovered = Boolean(data.recovered);
     syncPass();
     emailCode.value = '';
     emailNote.hidden = true;
   });
+  if (recovered) {
+    // This email was already registered, so show that registration instead of the new draft.
+    fillDetails();
+    routeRegistration();
+    notice('This email was already registered. We opened that registration on this device.', 'success');
+    return;
+  }
   if (matchesEmail() && registration.emailVerified) continueButton.focus();
 }
 

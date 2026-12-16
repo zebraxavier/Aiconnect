@@ -26,24 +26,36 @@ export function equal(a, b) {
   return different === 0;
 }
 
+// Resend only sends from a domain verified there, so it can use its own sender instead of the Gmail address.
+export const resendFrom = env => env.RESEND_MAIL_FROM?.trim() || env.MAIL_FROM?.trim() || '';
+const resendReady = env => Boolean(env.RESEND_API_KEY?.trim() && resendFrom(env));
+
 export function emailReady(env) {
-  return typeof env.SMTP_SEND === 'function' || Boolean(!env.SMTP_HOST?.trim() && env.RESEND_API_KEY?.trim() && env.MAIL_FROM?.trim());
+  return typeof env.SMTP_SEND === 'function' || Boolean(!env.SMTP_HOST?.trim() && resendReady(env));
 }
 
 export async function sendEmail(env, { to, subject, text, idempotencyKey, attachments }) {
   if (typeof env.SMTP_SEND === 'function') {
-    await env.SMTP_SEND({ to, subject, text, attachments, idempotencyKey });
-    return;
-  }
-  if (!emailReady(env)) throw new Error('Email delivery is not configured.');
+    try {
+      await env.SMTP_SEND({ to, subject, text, attachments, idempotencyKey });
+      return;
+    } catch (error) {
+      // Fall back to Resend when it is configured, so a Gmail hiccup does not block students.
+      if (!resendReady(env)) throw error;
+      console.error('SMTP failed, trying Resend.');
+    }
+  } else if (!emailReady(env)) throw new Error('Email delivery is not configured.');
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify({
-      from: env.MAIL_FROM, to: [to], subject, text,
+      from: resendFrom(env), to: [to], subject, text,
       attachments: attachments?.map(({ filename, content }) => ({ filename, content: Buffer.from(content).toString('base64') })),
     }),
     signal: AbortSignal.timeout(12_000),
   });
-  if (!response.ok) throw new Error('Email provider did not accept the message.');
+  if (!response.ok) {
+    console.error('Resend rejected the message:', response.status, (await response.text().catch(() => '')).slice(0, 160));
+    throw new Error('Email provider did not accept the message.');
+  }
 }

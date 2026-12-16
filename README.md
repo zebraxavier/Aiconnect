@@ -43,7 +43,7 @@ Copy `.env.example` to a private `.env` and set `APP_SECRET`, `ADMIN_PASSWORD` a
 3. **Payment.** Scan the KGISL IIM QR and enter the registration fee in your UPI app. Upload the successful payment screenshot and enter its UTR, or choose Pay later.
 4. **Your pass.** The last stop shows the status, the organizer's note if a new screenshot is needed, and a downloadable pass image after confirmation.
 
-The current student can return on the same browser for up to 30 days. On a shared device, use **Start another registration** to open a blank form for the next student. Using a different email from the verified student’s edit form also creates a separate record. Each email address can be used for only one registration. Earlier records stay in the organizer dashboard, and shared networks are subject to the hourly OTP limits below.
+The current student can return on the same browser for up to 30 days. On a shared device, use **Start another registration** to open a blank form for the next student. Using a different email from the verified student’s edit form also creates a separate record. Only a verified registration owns an email address. Unverified drafts never block it, so a typo or abandoned form cannot lock out the real student. A student on another browser or device can enter the same email and verify it. The site then opens their existing registration there, and the previous browser loses access. Earlier records stay in the organizer dashboard, and shared networks are subject to the hourly OTP limits below.
 
 ### Organizer
 
@@ -179,7 +179,8 @@ Copy [the template](.env.example) to `.env` on the server and keep it private.
 | `SUMMIT_DATA_DIR` | Optional | Persistent private folder for payment screenshots and any SQLite database. Defaults to `.summit-data/production` |
 | `SUMMIT_BIND_ADDRESS`, `SUMMIT_PORT` | Optional | Standalone HTTP listener. Defaults to `127.0.0.1` and `3000` unless the host sets `PORT` |
 | `SUMMIT_TRUST_PROXY` | Optional | Set to `1` only behind a private proxy that overwrites `X-Real-IP` |
-| `SUMMIT_OTP_IP_LIMIT` | Optional | Email codes per IP per hour, from 1 to 500. Defaults to 60. Students on the same campus Wi-Fi may share an IP. The new draft limit per IP is twice that value or 50, whichever is higher |
+| `SUMMIT_OTP_IP_LIMIT` | Optional | Email codes per IP per hour, from 1 to 10000. Defaults to 1000. Students on the same campus Wi-Fi may share an IP. The new draft limit per IP is twice that value or 50, whichever is higher |
+| `SUMMIT_SLOT_HOLD_HOURS` | Optional | Hours a verified student who has not paid keeps their workshop slot. Defaults to 48. After that the slot returns to the pool; the student can still pay while slots remain, or choose another date. A submitted payment keeps the slot |
 
 ## Deploy
 
@@ -298,7 +299,8 @@ Run `npm run check` with development dependencies installed. It checks the sourc
 
 Known limits:
 
-- A student who changes browser, clears cookies, or starts another registration loses browser access to the earlier record. The organizer can still find it.
+- Only one browser holds a registration at a time. Verifying the email on a new device moves it there.
+- Unverified drafts that share an email stay in the organizer list until deleted.
 - Different email addresses can share the same mobile number.
 
 ## Restore the previous design

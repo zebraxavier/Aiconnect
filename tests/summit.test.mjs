@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { handleSummit, settings } from '../backend/lib/summit-api.mjs';
+import { sendEmail } from '../backend/lib/summit-providers.mjs';
 import { dailyReportSettings, runDailyReports } from '../backend/lib/summit-daily-reports.mjs';
 import { openStorage, productionDatabase } from '../backend/storage.mjs';
 
@@ -240,42 +241,45 @@ test('cross-site writes and fake images are rejected', async () => {
   assert.equal((await visit('/api/summit/proof', { body: proofForm(new TextEncoder().encode('not an image')) })).status, 400);
 });
 
-test('one email can be registered once, even across simultaneous browser sessions', async () => {
+test('drafts never lock an email, and verifying a registered email opens that registration', async () => {
   const path = '/api/summit/registration';
   const first = browser();
   const second = browser();
   const details = { ...student, email: 'unique@example.com' };
-  const message = { error: 'Already registered using this email address.', field: 'email' };
   await Promise.all([first(path), second(path)]);
+  // Two unverified drafts with the same email can both be saved, so a typo or an old draft never blocks a student.
   const attempts = await Promise.all([
     first(path, { body: details }),
     second(path, { body: { ...details, email: ' UNIQUE@EXAMPLE.COM ' } }),
   ]);
-  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 409]);
-  const savedIndex = attempts.findIndex(response => response.ok);
-  const saved = (await attempts[savedIndex].json()).registration;
-  assert.deepEqual(await attempts[1 - savedIndex].json(), message);
+  assert.deepEqual(attempts.map(response => response.status), [200, 200]);
+  const [firstDraft, secondDraft] = await Promise.all(attempts.map(async response => (await response.json()).registration));
+  assert.notEqual(firstDraft.id, secondDraft.id);
 
-  const owner = [first, second][savedIndex];
-  const edited = await owner(path, { body: { ...details, name: 'Corrected Name' } });
-  assert.equal(edited.status, 200);
-  assert.equal((await edited.json()).registration.id, saved.id);
-  assert.equal((await verifyEmail(owner)).registration.emailVerified, true);
+  const edited = await first(path, { body: { ...details, name: 'Corrected Name' } });
+  assert.equal((await edited.json()).registration.id, firstDraft.id);
+  assert.equal((await verifyEmail(first)).registration.emailVerified, true);
 
-  const other = [first, second][1 - savedIndex];
-  const draft = { ...details, email: 'draft-with-code@example.com' };
-  assert.equal((await other(path, { body: draft })).status, 200);
-  const { code } = await sendVerification(other);
-  const correction = await other(path, { body: details });
-  assert.equal(correction.status, 409);
-  assert.deepEqual(await correction.json(), message);
-  const verifiedDraft = await other('/api/summit/otp/email/verify', { body: { code } });
-  assert.equal((await verifiedDraft.json()).registration.email, draft.email);
-
-  const duplicateLegacy = await browser()(path, { body: { ...details, email: 'legacy@example.com' } });
-  assert.equal(duplicateLegacy.status, 409);
-  assert.deepEqual(await duplicateLegacy.json(), message);
+  // The same student on another device proves the email and gets their existing registration, not a duplicate.
+  const reopened = await verifyEmail(second);
+  assert.equal(reopened.recovered, true);
+  assert.equal(reopened.registration.id, firstDraft.id);
+  assert.equal(reopened.registration.name, 'Corrected Name');
+  assert.equal(reopened.registration.emailVerified, true);
+  assert.equal((await (await second(path)).json()).registration.id, firstDraft.id);
+  // Only the latest device holds the registration.
+  assert.equal((await (await first(path)).json()).registration, null);
   const admin = await organizer();
+  const unique = await (await admin('/api/summit/admin/list?q=unique@example.com')).json();
+  assert.equal(unique.total, 1);
+
+  // A confirmed registration from before this change can be reopened the same way.
+  const returning = browser();
+  await returning(path);
+  assert.equal((await returning(path, { body: { ...details, email: 'legacy@example.com' } })).status, 200);
+  const legacyReopened = await verifyEmail(returning);
+  assert.equal(legacyReopened.registration.id, 'GS-111111111111');
+  assert.equal(legacyReopened.registration.status, 'confirmed');
   const legacy = await (await admin('/api/summit/admin/list?q=legacy@example.com')).json();
   assert.equal(legacy.total, 2);
 });
@@ -648,12 +652,13 @@ test('only verified students hold workshop slots, and the last slot goes to one 
 
   const db = new DatabaseSync(join(data, 'registrations.sqlite'));
   try {
-    const insert = db.prepare(`INSERT INTO registrations (id, session_hash, name, college, degree, interest, address, email, phone, workshop_date, email_verified, created_at, updated_at)
-      VALUES (?, ?, 'Slot holder', 'Example College', 'MCA', 'Cybersecurity', 'Example Street', ?, '+919876512345', ?, ?, 1000, 1000)`);
+    // Paid students hold their slots; drafts are unverified and unpaid.
+    const insert = db.prepare(`INSERT INTO registrations (id, session_hash, name, college, degree, interest, address, email, phone, workshop_date, email_verified, status, created_at, updated_at)
+      VALUES (?, ?, 'Slot holder', 'Example College', 'MCA', 'Cybersecurity', 'Example Street', ?, '+919876512345', ?, ?, ?, 1000, 1000)`);
     db.exec('BEGIN');
-    for (let index = 0; index < 149; index++) insert.run(`slot-${index}`, `slot-session-${index}`, `slot-${index}@example.test`, busyDate, 1);
+    for (let index = 0; index < 149; index++) insert.run(`slot-${index}`, `slot-session-${index}`, `slot-${index}@example.test`, busyDate, 1, 'confirmed');
     // Abandoned drafts must not use up slots.
-    for (let index = 0; index < 5; index++) insert.run(`draft-${index}`, `draft-session-${index}`, `draft-${index}@example.test`, busyDate, 0);
+    for (let index = 0; index < 5; index++) insert.run(`draft-${index}`, `draft-session-${index}`, `draft-${index}@example.test`, busyDate, 0, 'unpaid');
     db.exec('COMMIT');
   } finally {
     db.close();
@@ -749,4 +754,131 @@ test('booking for a workshop date closes at midnight IST on the day, including f
   jar = '';
   await visit('/registration');
   assert.equal((await visit('/registration', { ...student, email: 'too-late@example.test', workshopDate: firstDate })).status, 409);
+});
+
+test('failed verification emails do not use up the student retry limit', async t => {
+  const storageDir = await mkdtemp(join(tmpdir(), 'summit-mail-retry-'));
+  const storage = await openStorage(storageDir, join(root, 'backend/migrations'));
+  t.after(async () => { await storage.close(); await rm(storageDir, { recursive: true, force: true }); });
+  let failing = true;
+  const codes = [];
+  const env = {
+    DB: storage.db, BUCKET: storage.bucket, OTP_IP_LIMIT: 60, APP_SECRET: 'isolated-secret-for-mail-retry-tests', PAYMENT_AMOUNT: '150', BUNDLED_PAYMENT_QR: 'data:image/png;base64,iVBORw0KGgo=',
+    NOW: () => Date.parse('2026-12-01T10:00:00+05:30'),
+    async SMTP_SEND(message) {
+      if (failing) throw Object.assign(new Error('421 Try again later'), { responseCode: 421 });
+      codes.push(message.text.match(/code is (\d{6})\./)[1]);
+    },
+  };
+  let jar = '';
+  const visit = async (path, body) => {
+    const response = await handleSummit(new Request(`http://local/api/summit${path}`, {
+      method: body === undefined ? 'GET' : 'POST', body: body === undefined ? body : JSON.stringify(body),
+      headers: { ...(jar && { Cookie: jar }), ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    }), env);
+    for (const line of response.headers.getSetCookie()) jar = line.split(';')[0];
+    return { status: response.status, ...(await response.json()) };
+  };
+  await visit('/registration');
+  assert.equal((await visit('/registration', { ...student, email: 'retry@example.test', workshopDate: '2026-12-19' })).status, 200);
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const failed = await visit('/otp/email/send', {});
+    assert.equal(failed.status, 502);
+    assert.match(failed.error, /details are saved/);
+  }
+  failing = false;
+  assert.equal((await visit('/otp/email/send', {})).status, 200);
+  const verified = await visit('/otp/email/verify', { code: codes[0] });
+  assert.equal(verified.registration.emailVerified, true);
+});
+
+test('an unpaid student holds a slot only until the hold expires', async t => {
+  const storageDir = await mkdtemp(join(tmpdir(), 'summit-hold-'));
+  const storage = await openStorage(storageDir, join(root, 'backend/migrations'));
+  t.after(async () => { await storage.close(); await rm(storageDir, { recursive: true, force: true }); });
+  const hour = 3_600_000;
+  let now = Date.parse('2026-12-01T10:00:00+05:30');
+  let lastCode = '';
+  const env = {
+    DB: storage.db, BUCKET: storage.bucket, OTP_IP_LIMIT: 1000, SLOT_HOLD_HOURS: 48, APP_SECRET: 'isolated-secret-for-slot-hold-tests', PAYMENT_AMOUNT: '150', BUNDLED_PAYMENT_QR: 'data:image/png;base64,iVBORw0KGgo=',
+    NOW: () => now, async SMTP_SEND(message) { lastCode = message.text.match(/code is (\d{6})\./)[1]; },
+  };
+  const applicant = () => {
+    let jar = '';
+    return async (path, body) => {
+      const isForm = body instanceof FormData;
+      const response = await handleSummit(new Request(`http://local/api/summit${path}`, {
+        method: body === undefined ? 'GET' : 'POST', body: isForm || body === undefined ? body : JSON.stringify(body),
+        headers: { ...(jar && { Cookie: jar }), ...(!isForm && body !== undefined && { 'Content-Type': 'application/json' }) },
+      }), env);
+      for (const line of response.headers.getSetCookie()) jar = line.split(';')[0];
+      return { status: response.status, ...(await response.json()) };
+    };
+  };
+  const date = '2026-12-19';
+  const remaining = async visit => (await visit('/registration')).workshopSlots.find(slot => slot.value === date).remaining;
+  const verify = async visit => {
+    const sent = await visit('/otp/email/send', {});
+    if (sent.status !== 200) return sent;
+    return visit('/otp/email/verify', { code: lastCode });
+  };
+
+  const late = applicant();
+  await late('/registration');
+  await late('/registration', { ...student, email: 'late-payer@example.test', workshopDate: date });
+  const held = await verify(late);
+  assert.equal(held.registration.slotHeldUntil, now + 48 * hour);
+  assert.equal(held.registration.slotHoldExpired, false);
+
+  // Everyone else on that date has paid, so the date is full while the hold lasts.
+  const insert = storage.sqlite.prepare(`INSERT INTO registrations (id, session_hash, name, college, degree, department, interest, address, email, phone, workshop_date, email_verified, status, created_at, updated_at)
+    VALUES (?, ?, 'Paid Student', 'College', 'MCA', 'CS', 'Other', 'Street', ?, '+919876500000', ?, 1, 'confirmed', 1, 1)`);
+  for (let index = 0; index < 149; index++) insert.run(`GS-${String(index).padStart(12, '0')}`, `paid-${index}`, `paid-${index}@example.test`, date);
+  const waiting = applicant();
+  assert.equal(await remaining(waiting), 0);
+  const tooLate = { ...student, email: 'waiting@example.test', workshopDate: date };
+  assert.equal((await waiting('/registration', tooLate)).status, 409);
+
+  // After 48 hours without payment the slot returns to the pool and another student can take it.
+  now += 49 * hour;
+  assert.equal(await remaining(waiting), 1);
+  assert.equal((await late('/registration')).registration.slotHoldExpired, true);
+  assert.equal((await waiting('/registration', tooLate)).status, 200);
+  const retaken = await verify(waiting);
+  assert.equal(retaken.registration?.emailVerified, true, JSON.stringify(retaken));
+  assert.equal(await remaining(waiting), 0);
+
+  // The late student cannot pay for the full date, but can move to another date with a fresh hold and pay.
+  const blocked = await late('/proof', proofForm(png, 'image/png', '111122223333'));
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.error, /slot hold expired/);
+  const moved = await late('/registration', { ...student, email: 'late-payer@example.test', workshopDate: '2027-01-09' });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.registration.slotHeldUntil, now + 48 * hour);
+  const paid = await late('/proof', proofForm(png, 'image/png', '111122223333'));
+  assert.equal(paid.status, 200);
+  assert.equal(paid.registration.status, 'review');
+  // A submitted payment keeps the slot no matter how long the review takes.
+  now += 30 * 24 * hour;
+  assert.equal((await late('/registration')).registration.slotHoldExpired, false);
+});
+
+test('a failed Gmail send falls back to Resend with its own verified sender', async t => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const sent = [];
+  globalThis.fetch = async (url, options) => {
+    sent.push({ url, from: JSON.parse(options.body).from });
+    return Response.json({ id: 'backup' });
+  };
+  const env = {
+    MAIL_FROM: 'Exploring Agentic AI <agenticaiconnect@gmail.com>', RESEND_API_KEY: 'backup-key',
+    RESEND_MAIL_FROM: 'Exploring Agentic AI <noreply@example.test>',
+    async SMTP_SEND() { throw Object.assign(new Error('Daily user sending limit exceeded'), { responseCode: 550 }); },
+  };
+  await sendEmail(env, { to: 'student@example.test', subject: 'Code', text: 'Your code is 123456.', idempotencyKey: 'backup-test' });
+  assert.deepEqual(sent, [{ url: 'https://api.resend.com/emails', from: 'Exploring Agentic AI <noreply@example.test>' }]);
+
+  // Without a Resend key the Gmail error reaches the student as before.
+  await assert.rejects(sendEmail({ ...env, RESEND_API_KEY: '' }, { to: 'student@example.test', subject: 'Code', text: 'x', idempotencyKey: 'no-backup' }), /sending limit/);
 });

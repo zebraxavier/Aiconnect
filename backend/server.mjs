@@ -10,7 +10,7 @@ import { organizerPasswordMinLength } from './lib/summit-admin.mjs';
 import { handleSummit, settings } from './lib/summit-api.mjs';
 import { dailyReportSettings, runDailyReports, startDailyReports } from './lib/summit-daily-reports.mjs';
 import { notFound, organizerPage, organizerSignInPage, publicPage } from './lib/summit-pages.mjs';
-import { emailReady } from './lib/summit-providers.mjs';
+import { emailReady, resendFrom } from './lib/summit-providers.mjs';
 import { openStorage, productionDatabase } from './storage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -42,8 +42,10 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) configErrors.push('SUMM
 const publicOrigin = production ? readSetting(productionOrigin) : null;
 const mysql = production ? readSetting(() => productionDatabase(process.env, { requireMysql: cpanel })) : null;
 const trustProxy = production && process.env.SUMMIT_TRUST_PROXY === '1';
-const otpIpLimit = Number(process.env.SUMMIT_OTP_IP_LIMIT?.trim() || 60);
-if (!Number.isInteger(otpIpLimit) || otpIpLimit < 1 || otpIpLimit > 500) configErrors.push('SUMMIT_OTP_IP_LIMIT must be an integer from 1 to 500.');
+const otpIpLimit = Number(process.env.SUMMIT_OTP_IP_LIMIT?.trim() || 1000);
+if (!Number.isInteger(otpIpLimit) || otpIpLimit < 1 || otpIpLimit > 10000) configErrors.push('SUMMIT_OTP_IP_LIMIT must be an integer from 1 to 10000.');
+const slotHoldHours = Number(process.env.SUMMIT_SLOT_HOLD_HOURS?.trim() || 48);
+if (!Number.isFinite(slotHoldHours) || slotHoldHours < 1 || slotHoldHours > 720) configErrors.push('SUMMIT_SLOT_HOLD_HOURS must be a number of hours from 1 to 720.');
 if (production) {
   if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) configErrors.push('APP_SECRET must be at least 32 characters in production.');
   const password = process.env.ADMIN_PASSWORD;
@@ -81,7 +83,7 @@ if (publicRelativeData === '' || (!isAbsolute(publicRelativeData) && publicRelat
 }
 const paymentQr = await readFile(new URL('./assets/payment-qr.png', import.meta.url), 'base64');
 const env = {
-  ...process.env, SMTP_SEND: smtpSend, OTP_IP_LIMIT: otpIpLimit,
+  ...process.env, SMTP_SEND: smtpSend, OTP_IP_LIMIT: otpIpLimit, SLOT_HOLD_HOURS: slotHoldHours,
   BUNDLED_PAYMENT_QR: `data:image/png;base64,${paymentQr}`,
 };
 const testNow = !production && Date.parse(process.env.SUMMIT_TEST_NOW || '');
@@ -89,6 +91,10 @@ if (testNow) env.NOW = () => testNow;
 const dailyReports = production ? readSetting(() => dailyReportSettings(env)) : null;
 if (production) {
   if (!useSmtp && !emailReady(env)) configErrors.push('Configure SMTP or Resend email delivery before starting production.');
+  // Resend rejects a Gmail sender, so a backup on Resend needs an address on its verified domain.
+  if (env.RESEND_API_KEY?.trim() && /@(gmail|googlemail)\.com>?$/i.test(resendFrom(env))) {
+    configErrors.push('Set RESEND_MAIL_FROM to an address on your Resend-verified domain, such as "Exploring Agentic AI <noreply@example.com>".');
+  }
   if (!settings(env).qr) configErrors.push('Configure a valid payment amount and QR before starting production.');
   if (reportsOnce && !dailyReports && !env.SUMMIT_DAILY_REPORT_RECIPIENTS?.trim()) configErrors.push('Set SUMMIT_DAILY_REPORT_RECIPIENTS before running daily workshop reports.');
 }
