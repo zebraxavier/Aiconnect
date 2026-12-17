@@ -82,10 +82,6 @@ export default function Registration() {
                       <input id="field-email" name="email" type="email" autoComplete="email" placeholder="you@example.com" maxLength="254" required />
                       <button className="secondary" id="send-email-otp" type="button" disabled>Send OTP</button>
                     </div>
-                    <div className="code-row" id="email-code-row" hidden>
-                      <label>Six-digit email OTP<input id="email-code" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" autoComplete="one-time-code" /></label>
-                      <button className="secondary" id="verify-email-otp" type="button" disabled>Verify email</button>
-                    </div>
                     <p className="email-note" id="email-note" role="status" hidden></p>
                     <p className="email-note" id="new-email-note" hidden>Using a different email starts a separate registration. Update the student details before sending the OTP.</p>
                   </div>
@@ -125,6 +121,17 @@ export default function Registration() {
                 </div>
               </section></li>
               </ol>
+              <dialog id="otp-dialog" className="otp-dialog" aria-labelledby="otp-title" aria-describedby="otp-description">
+                <h2 id="otp-title">Enter your email OTP</h2>
+                <p id="otp-description" className="muted">We sent a six-digit code to <strong id="otp-email"></strong>. It is valid for 10 minutes. Check your spam folder if you don’t see it.</p>
+                <div id="otp-feedback" className="notice" role="status" hidden></div>
+                <label className="otp-field">Six-digit OTP<input id="email-code" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" autoComplete="one-time-code" /></label>
+                <button className="primary" id="verify-email-otp" type="button" disabled>Verify email</button>
+                <div className="otp-links">
+                  <button className="text-button" id="resend-email-otp" type="button" disabled>Resend OTP</button>
+                  <button className="text-button" id="close-otp" type="button">Change email</button>
+                </div>
+              </dialog>
               <noscript><p>Enable JavaScript to register.</p></noscript>
             </main>
             <footer className="site-footer form-panel"><span>© KGiSL Institute of Information Management</span><span data-event-contact="" hidden></span></footer>

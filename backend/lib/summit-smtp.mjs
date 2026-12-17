@@ -8,7 +8,7 @@ function transient(error) {
   return ['ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS', 'ECONNRESET', 'EPIPE', 'ETLS'].includes(error?.code) || error?.code === undefined;
 }
 
-export function createSmtpSender(env) {
+export function createSmtpSender(env, { deadline: deadlineMs = 30_000 } = {}) {
   const port = Number(env.SMTP_PORT?.trim() || '465');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('SMTP_PORT must be a valid port.');
   const user = env.SMTP_USER.trim();
@@ -31,17 +31,29 @@ export function createSmtpSender(env) {
 
   return async ({ to, subject, text, attachments, idempotencyKey }) => {
     const messageId = `<${idempotencyKey}@${user.split('@').at(-1)}>`;
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + deadlineMs;
     for (let attempt = 1; ; attempt++) {
       try {
         await transporter.sendMail({ from, to: { address: to }, subject, text, attachments, messageId });
         return;
       } catch (error) {
-        console.error(`SMTP send attempt ${attempt} failed:`, error?.responseCode || error?.code || error?.name, String(error?.response || error?.message || '').slice(0, 160));
+        console.error(`SMTP send via ${user} attempt ${attempt} failed:`, error?.responseCode || error?.code || error?.name, String(error?.response || error?.message || '').slice(0, 160));
         const wait = 1_000 * 2 ** (attempt - 1);
         if (attempt >= 4 || !transient(error) || Date.now() + wait > deadline) throw error;
         await sleep(wait);
       }
+    }
+  };
+}
+
+// Try the main mailbox first, then the backup, so one mailbox's limit or outage does not stop OTP emails.
+export function chainSenders(main, backup) {
+  return async message => {
+    try {
+      await main(message);
+    } catch {
+      console.error('Main mailbox failed, sending through the backup mailbox.');
+      await backup(message);
     }
   };
 }

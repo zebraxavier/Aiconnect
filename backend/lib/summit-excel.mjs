@@ -74,16 +74,24 @@ function archive(files) {
   return new Blob([...local, ...directory, footer], { type: workbookType });
 }
 
-async function prepareScreenshot(key, readScreenshot) {
-  if (!key) return null;
+// Full keeps text readable for the organizer export. Daily emails use smaller images to stay under mail size limits.
+const screenshotSizes = {
+  full: { width: 1600, height: 2000, jpeg: { quality: 90, chromaSubsampling: '4:4:4' } },
+  compact: { width: 900, height: 1400, jpeg: { quality: 72 } },
+  small: { width: 600, height: 1000, jpeg: { quality: 60 } },
+};
+
+async function prepareScreenshot(key, readScreenshot, size = 'full') {
+  if (!key || !screenshotSizes[size]) return null;
+  const { width, height, jpeg } = screenshotSizes[size];
   try {
     const object = await readScreenshot(key);
     if (!object) return null;
     // Keep text readable when enlarged and use one Excel-compatible media format.
     const { data, info } = await sharp(object.body, { limitInputPixels: 40_000_000, autoOrient: true })
-      .resize({ width: 1600, height: 2000, fit: 'inside', withoutEnlargement: true })
+      .resize({ width, height, fit: 'inside', withoutEnlargement: true })
       .flatten({ background: '#ffffff' })
-      .jpeg({ quality: 90, chromaSubsampling: '4:4:4' })
+      .jpeg(jpeg)
       .toBuffer({ resolveWithObject: true });
     const scale = Math.min(1, 240 / Math.max(info.width, info.height));
     return { data, width: Math.max(1, Math.round(info.width * scale)), height: Math.max(1, Math.round(info.height * scale)) };
@@ -150,14 +158,16 @@ export async function makeWorkbook(records, readScreenshot) {
   return paymentWorkbook('Registrations', columns, records, readScreenshot, columns.findIndex(([label]) => label === screenshotLabel));
 }
 
-export function makeDailyPaymentWorkbook(records, readScreenshot) {
+// size is 'compact', 'small' or 'none'; 'none' leaves the screenshots in the organizer dashboard.
+export function makeDailyPaymentWorkbook(records, readScreenshot, size = 'compact') {
+  const missing = size === 'none' ? 'Too many to attach. Open it in the organizer dashboard.' : 'Screenshot unavailable';
   const columns = [
     ['Person name', 32, row => row.name],
     ['Mobile number', 22, row => row.phone],
-    ['Payment screenshot', 42, (row, picture) => picture ? '' : 'Screenshot unavailable'],
+    ['Payment screenshot', 42, (row, picture) => picture ? '' : missing],
     ['UTR number', 22, row => row.payment_reference],
   ];
-  return paymentWorkbook('Payment proofs', columns, records, readScreenshot, 2);
+  return paymentWorkbook('Payment proofs', columns, records, readScreenshot, 2, size);
 }
 
 export function makeDailyRegistrationWorkbook(records, colleges, departments, workshopDates = []) {
@@ -185,16 +195,16 @@ export function makeDailyRegistrationWorkbook(records, colleges, departments, wo
     },
     { name: 'College counts', headings: ['College / University', 'Registrations'], widths: [48, 20], rows: colleges.map(row => cells(row)), footer: totals },
     { name: 'Department counts', headings: ['Department', 'Registrations'], widths: [46, 20], rows: departments.map(row => cells(row)), footer: totals },
-    { name: 'Workshop date counts', headings: ['Workshop date', 'Registrations', 'Email verified (slots used)', 'Payment confirmed'], widths: [22, 16, 26, 20], rows: workshopDates.map(row => cells(row)), footer: totals },
+    { name: 'Workshop date counts', headings: ['Workshop date', 'Registrations', 'Slots held', 'Payment confirmed'], widths: [22, 16, 26, 20], rows: workshopDates.map(row => cells(row)), footer: totals },
   ];
   return packageWorkbook(sheets);
 }
 
-async function paymentWorkbook(name, columns, records, readScreenshot, screenshotColumn) {
+async function paymentWorkbook(name, columns, records, readScreenshot, screenshotColumn, size = 'full') {
   const pictures = [];
   const rows = [];
   for (const [index, row] of records.entries()) {
-    const picture = await prepareScreenshot(row.proof_key, readScreenshot);
+    const picture = await prepareScreenshot(row.proof_key, readScreenshot, size);
     const values = columns.map(([, , value]) => value(row, picture));
     if (picture) pictures.push({ ...picture, row: index + 1 });
     rows.push(cells(values, { height: picture && (picture.height + 2 * picturePadding) * 0.75 }));

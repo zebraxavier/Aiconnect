@@ -10,7 +10,9 @@ import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import { handleSummit, settings } from '../backend/lib/summit-api.mjs';
 import { sendEmail } from '../backend/lib/summit-providers.mjs';
+import { chainSenders } from '../backend/lib/summit-smtp.mjs';
 import { dailyReportSettings, runDailyReports } from '../backend/lib/summit-daily-reports.mjs';
+import { makeDailyPaymentWorkbook } from '../backend/lib/summit-excel.mjs';
 import { openStorage, productionDatabase } from '../backend/storage.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -42,7 +44,7 @@ before(async () => {
     cwd: root, env: {
       ...process.env, SUMMIT_PORT: '0', SUMMIT_DATA_DIR: data, SUMMIT_OTP_IP_LIMIT: '60',
       ADMIN_PASSWORD: organizerPassword, APP_SECRET: 'isolated-secret-for-standalone-tests',
-      SMTP_HOST: '', RESEND_API_KEY: 'mock-mail-key', MAIL_FROM: 'Workshop <workshop@example.test>',
+      SMTP_HOST: '', SMTP_BACKUP_USER: '', SMTP_BACKUP_PASSWORD: '', RESEND_MAIL_FROM: '', RESEND_API_KEY: 'mock-mail-key', MAIL_FROM: 'Workshop <workshop@example.test>',
       PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150', EVENT_DATE: '', EVENT_VENUE: 'Test Hall',
       TEST_MAIL_PATH: mailPath, TEST_MAIL_REJECT_FILE: rejectMailFile, TEST_CONFIRMATION_GATE: '',
       // Pin the booking clock before the first workshop so every date is open.
@@ -881,4 +883,31 @@ test('a failed Gmail send falls back to Resend with its own verified sender', as
 
   // Without a Resend key the Gmail error reaches the student as before.
   await assert.rejects(sendEmail({ ...env, RESEND_API_KEY: '' }, { to: 'student@example.test', subject: 'Code', text: 'x', idempotencyKey: 'no-backup' }), /sending limit/);
+});
+
+test('the backup mailbox sends only when the main mailbox fails', async () => {
+  const used = [];
+  const working = name => async () => { used.push(name); };
+  const broken = name => async () => { used.push(name); throw Object.assign(new Error('Daily user sending limit exceeded'), { responseCode: 550 }); };
+  await chainSenders(working('main'), working('backup'))({});
+  assert.deepEqual(used, ['main']);
+  used.length = 0;
+  await chainSenders(broken('main'), working('backup'))({});
+  assert.deepEqual(used, ['main', 'backup']);
+  used.length = 0;
+  await assert.rejects(chainSenders(broken('main'), broken('backup'))({}), /sending limit/);
+  assert.deepEqual(used, ['main', 'backup']);
+});
+
+test('daily payment reports shrink screenshots so busy days still fit in one email', async () => {
+  const screenshot = await sharp({ create: { width: 1080, height: 2400, channels: 3, background: '#5f259f' } }).png().toBuffer();
+  const records = [{ name: 'Student', phone: '+919876500000', proof_key: 'proof', payment_reference: '123456789012' }];
+  const read = async () => ({ body: screenshot });
+  const size = async preset => (await (await makeDailyPaymentWorkbook(records, read, preset)).arrayBuffer()).byteLength;
+  const [compact, small] = [await size('compact'), await size('small')];
+  assert.ok(small < compact, `small ${small} should be under compact ${compact}`);
+  const bare = Buffer.from(await (await makeDailyPaymentWorkbook(records, read, 'none')).arrayBuffer());
+  assert.ok(!bare.includes('xl/media/'), 'the last fallback attaches no images');
+  assert.ok(bare.includes('organizer dashboard'));
+  assert.ok(bare.includes('123456789012'));
 });

@@ -26,7 +26,7 @@ const config = {
   SUMMIT_DB_DRIVER: 'sqlite', DB_HOST: '', DB_PORT: '', DB_NAME: '', DB_USER: '', DB_PASSWORD: '', DB_TLS: '', DB_TLS_CA_FILE: '',
   APP_SECRET: 'isolated-app-secret-for-production-tests',
   ADMIN_PASSWORD: password,
-  SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '',
+  SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '', SMTP_BACKUP_USER: '', SMTP_BACKUP_PASSWORD: '', RESEND_MAIL_FROM: '',
   SUMMIT_DAILY_REPORT_RECIPIENTS: '',
   MAIL_FROM: 'Workshop <workshop@example.test>', RESEND_API_KEY: 'mock-mail-key',
   PAYMENT_QR_URL: '', PAYMENT_AMOUNT: '150', EVENT_DATE: '',

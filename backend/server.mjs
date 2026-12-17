@@ -58,10 +58,24 @@ if (production) {
 
 const useSmtp = Boolean(process.env.SMTP_HOST?.trim());
 let smtpSend;
+// A second mailbox can take over when the main one fails, for example after its daily sending limit.
+const backupSmtp = Boolean(process.env.SMTP_BACKUP_USER?.trim());
+if (backupSmtp && !process.env.SMTP_BACKUP_PASSWORD?.trim()) configErrors.push('Set SMTP_BACKUP_PASSWORD when SMTP_BACKUP_USER is configured.');
 if (useSmtp) {
-  if (process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim()) {
-    const { createSmtpSender } = await import('./lib/summit-smtp.mjs');
-    smtpSend = readSetting(() => createSmtpSender(process.env));
+  const hasMain = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASSWORD?.trim());
+  if (hasMain || backupSmtp) {
+    const { createSmtpSender, chainSenders } = await import('./lib/summit-smtp.mjs');
+    const main = hasMain ? readSetting(() => createSmtpSender(process.env, { deadline: backupSmtp ? 12_000 : 30_000 })) : null;
+    // Until the main mailbox has its password, the backup sends everything.
+    if (!hasMain) console.warn('SMTP_PASSWORD is not set, so OTP emails go through the backup mailbox only.');
+    const backup = backupSmtp && process.env.SMTP_BACKUP_PASSWORD?.trim() ? readSetting(() => createSmtpSender({
+      SMTP_HOST: process.env.SMTP_BACKUP_HOST?.trim() || process.env.SMTP_HOST,
+      SMTP_PORT: process.env.SMTP_BACKUP_PORT?.trim() || process.env.SMTP_PORT,
+      SMTP_USER: process.env.SMTP_BACKUP_USER,
+      SMTP_PASSWORD: process.env.SMTP_BACKUP_PASSWORD,
+      MAIL_FROM: process.env.SMTP_BACKUP_MAIL_FROM?.trim() || process.env.SMTP_BACKUP_USER,
+    }, { deadline: 20_000 })) : null;
+    smtpSend = main && backup ? chainSenders(main, backup) : main || backup || undefined;
   } else if (production) {
     configErrors.push('Set SMTP_USER and SMTP_PASSWORD when SMTP_HOST is configured.');
   }
@@ -101,7 +115,7 @@ if (production) {
 if (configErrors.length) throw new Error(`Configuration needs attention:\n- ${configErrors.join('\n- ')}`);
 if (checkConfig) {
   const database = mysql ? 'MySQL / MariaDB' : 'SQLite';
-  const email = useSmtp ? 'SMTP' : 'Resend';
+  const email = useSmtp ? (process.env.SMTP_PASSWORD?.trim() ? `SMTP ${process.env.SMTP_USER.trim()}` : 'SMTP backup only') + (backupSmtp && process.env.SMTP_PASSWORD?.trim() ? ` with backup ${process.env.SMTP_BACKUP_USER.trim()}` : '') : 'Resend';
   const reports = dailyReports ? `${dailyReports.time} IST (three recipients)` : 'disabled';
   await new Promise(resolveWrite => process.stdout.write(`Production configuration is valid. Database: ${database}. Email: ${email}. Daily reports: ${reports}.\n`, resolveWrite));
   process.exit(0);

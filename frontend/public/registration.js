@@ -13,6 +13,9 @@ const verifyOtp = $('#verify-email-otp');
 const emailCode = $('#email-code');
 const emailNote = $('#email-note');
 const continueButton = $('#to-payment');
+const otpDialog = $('#otp-dialog');
+const resendOtp = $('#resend-email-otp');
+const otpFeedback = $('#otp-feedback');
 const statusNames = { unpaid: 'Payment due', review: 'In review', needs_update: 'New proof needed', confirmed: 'Confirmed' };
 const maximumProof = 5 * 1024 * 1024;
 let resendAt = 0;
@@ -134,11 +137,13 @@ function renderEmailControls() {
   const seconds = matches ? Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)) : 0;
   const busy = !started || detailsBusy;
   $('#new-email-note').hidden = !registration?.emailVerified || !email.value.trim() || matches;
-  $('#email-code-row').hidden = verified || !sent;
-  sendOtp.disabled = busy || verified || seconds > 0;
+  // Once a code is on its way the button only reopens the popup; resending lives inside it, behind a countdown.
+  sendOtp.disabled = busy || verified;
   sendOtp.classList.toggle('verified', Boolean(verified));
-  sendOtp.textContent = verified ? '✓ Email verified' : seconds ? `Resend in ${seconds}s` : sent ? 'Resend OTP' : 'Send OTP';
+  sendOtp.textContent = verified ? '✓ Email verified' : sent ? 'Enter OTP' : 'Send OTP';
   verifyOtp.disabled = busy || !sent || !/^\d{6}$/.test(emailCode.value);
+  resendOtp.disabled = busy || !matches || verified || seconds > 0;
+  resendOtp.textContent = seconds ? `Resend OTP in ${seconds}s` : 'Resend OTP';
   continueButton.disabled = busy;
 }
 setInterval(() => { if (currentView === 'details') renderEmailControls(); }, 1000);
@@ -333,47 +338,118 @@ async function detailsAction(button, operation) {
   }
 }
 
+/* Email OTP popup */
+function otpNotice(message = '', type = '') {
+  otpFeedback.textContent = message;
+  otpFeedback.className = `notice ${type}`;
+  otpFeedback.hidden = !message;
+}
+
+function openOtp(message = '') {
+  $('#otp-email').textContent = registration.email;
+  emailCode.value = '';
+  emailNote.hidden = true;
+  otpNotice(message, message ? 'success' : '');
+  renderEmailControls();
+  if (!otpDialog.open) otpDialog.showModal();
+  emailCode.focus();
+}
+
+// Like detailsAction, but errors show inside the popup the student is looking at.
+async function otpAction(button, operation) {
+  if (!started || detailsBusy || $('#new-registration').hasAttribute('aria-busy')) return false;
+  detailsBusy = true;
+  $('#new-registration').disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  otpNotice();
+  renderEmailControls();
+  try {
+    await operation();
+    return true;
+  } catch (error) {
+    if (['email', 'workshopDate'].includes(error.field)) {
+      otpDialog.close();
+      if (error.workshopSlots) {
+        availableDates = error.workshopSlots;
+        renderWorkshopDates();
+      }
+      paintFieldError(error.field, error.message);
+      $(`#field-${error.field}`).focus();
+    } else {
+      otpNotice(error.message, 'error');
+    }
+    return false;
+  } finally {
+    detailsBusy = false;
+    button.removeAttribute('aria-busy');
+    $('#new-registration').disabled = false;
+    renderEmailControls();
+  }
+}
+
 sendOtp.addEventListener('click', () => {
+  // A valid code was already sent, so open the popup instead of sending another one.
+  if (matchesEmail() && registration.emailCodeSent && !registration.emailVerified) return openOtp();
   if (!validateDetails()) return;
   detailsAction(sendOtp, async () => {
     await saveForm();
-    if (!matchesEmail()) return;
-    const data = await api('/otp/email/send', {});
-    rememberRegistration(data);
     if (!matchesEmail() || registration.emailVerified) return;
-    emailCode.value = '';
-    emailNote.textContent = 'We emailed your verification code. It expires in 10 minutes.';
-    emailNote.hidden = false;
-    renderEmailControls();
-    emailCode.focus();
+    if (registration.emailCodeSent) return openOtp();
+    rememberRegistration(await api('/otp/email/send', {}));
+    if (!matchesEmail() || registration.emailVerified) return;
+    openOtp('We emailed your verification code.');
   });
+});
+
+resendOtp.addEventListener('click', () => otpAction(resendOtp, async () => {
+  rememberRegistration(await api('/otp/email/send', {}));
+  emailCode.value = '';
+  otpNotice('We sent a new OTP. Use the latest code.', 'success');
+  emailCode.focus();
+}));
+
+$('#close-otp').addEventListener('click', () => {
+  otpDialog.close();
+  email.focus();
+});
+
+otpDialog.addEventListener('close', () => {
+  if (!matchesEmail() || !registration.emailCodeSent || registration.emailVerified) return;
+  emailNote.textContent = 'Your OTP is on its way. Select "Enter OTP" to type it.';
+  emailNote.hidden = false;
 });
 
 async function verifyEmail() {
   if (verifyOtp.disabled) return;
-  let recovered = false;
-  await detailsAction(verifyOtp, async () => {
-    let data;
+  let data;
+  const verified = await otpAction(verifyOtp, async () => {
     try {
       data = await api('/otp/email/verify', { code: emailCode.value });
     } catch (error) {
       emailCode.select();
+      // The code may have expired or run out of attempts; refresh so the buttons match.
+      await api('/registration').then(rememberRegistration).catch(() => {});
       throw error;
     }
+    // Store the result before otpAction redraws the buttons.
     rememberRegistration(data);
-    recovered = Boolean(data.recovered);
-    syncPass();
     emailCode.value = '';
-    emailNote.hidden = true;
   });
-  if (recovered) {
+  if (!verified) return;
+  syncPass();
+  emailNote.hidden = true;
+  otpDialog.close();
+  if (data.recovered) {
     // This email was already registered, so show that registration instead of the new draft.
     fillDetails();
     routeRegistration();
     notice('This email was already registered. We opened that registration on this device.', 'success');
     return;
   }
-  if (matchesEmail() && registration.emailVerified) continueButton.focus();
+  if (matchesEmail() && registration.emailVerified) {
+    notice('Email verified. Continue to payment.', 'success');
+    continueButton.focus();
+  }
 }
 
 verifyOtp.addEventListener('click', verifyEmail);

@@ -5,6 +5,7 @@ import { digest, sendEmail } from './summit-providers.mjs';
 
 const day = 86_400_000;
 const minute = 60_000;
+const reportSizeLimit = 15 * 1024 * 1024;
 const istOffset = 330 * minute;
 const displayDate = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short', hour12: true,
@@ -53,22 +54,23 @@ function categorize(records, key, emptyLabel) {
   return [...groups.values()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en-IN'));
 }
 
-// Every scheduled date appears, in date order, with its verified (slot-holding) and confirmed counts.
-function workshopDateCounts(env, students) {
+// Every scheduled date appears, in date order, with its slot-holding and confirmed counts.
+// A slot is held by a submitted payment, or by an unpaid verified student whose hold has not expired.
+function workshopDateCounts(env, students, cutoff) {
   const groups = new Map(registrationDates(eventInfo(env)).map(({ value, label }) => [value, [label, 0, 0, 0]]));
   for (const row of students) {
     const key = row.workshop_date || '';
     if (!groups.has(key)) groups.set(key, [key ? workshopDateLabel(key) : 'Date not chosen', 0, 0, 0]);
     const group = groups.get(key);
     group[1]++;
-    if (row.email_verified) group[2]++;
+    if (row.email_verified && (row.status !== 'unpaid' || (row.hold_expires_at || 0) > cutoff)) group[2]++;
     if (row.status === 'confirmed') group[3]++;
   }
   return [...groups.values()].filter((group, index) => index < registrationDates(eventInfo(env)).length || group[1]);
 }
 
 async function prepareRun(env, config, cutoff, now) {
-  const studentColumns = 'id, name, college, department, degree, phone, email, address, interest, workshop_date, email_verified, status';
+  const studentColumns = 'id, name, college, department, degree, phone, email, address, interest, workshop_date, hold_expires_at, email_verified, status';
   const [payments, registrations] = await env.DB.batch([
     statement(env, `SELECT name, phone, proof_key, payment_reference FROM (
       SELECT name, phone, proof_key, payment_reference, submitted_at, id,
@@ -88,12 +90,17 @@ async function prepareRun(env, config, cutoff, now) {
     ) AS ranked_students WHERE email_rank = 1 ORDER BY created_at, id`, cutoff),
   ]);
   const readScreenshot = key => env.BUCKET.get(key);
-  const paymentWorkbook = await makeDailyPaymentWorkbook(payments.results, readScreenshot);
   const students = registrations.results;
   const colleges = categorize(students, 'college', 'College not recorded');
   const departments = categorize(students, 'department', 'Department not recorded');
-  const registrationWorkbook = makeDailyRegistrationWorkbook(students, colleges, departments, workshopDateCounts(env, students));
-  const [paymentBytes, registrationBytes] = await Promise.all([paymentWorkbook.arrayBuffer(), registrationWorkbook.arrayBuffer()]);
+  const registrationWorkbook = makeDailyRegistrationWorkbook(students, colleges, departments, workshopDateCounts(env, students, cutoff));
+  const registrationBytes = await registrationWorkbook.arrayBuffer();
+  // Mail providers reject large messages (Gmail: 25 MB after encoding), so shrink or drop screenshots on busy days.
+  let paymentBytes;
+  for (const size of ['compact', 'small', 'none']) {
+    paymentBytes = await (await makeDailyPaymentWorkbook(payments.results, readScreenshot, size)).arrayBuffer();
+    if (paymentBytes.byteLength + registrationBytes.byteLength <= reportSizeLimit) break;
+  }
   await env.DB.batch([
     statement(env, `UPDATE daily_report_runs SET prepared_at=?, payment_workbook=?, registration_workbook=?, payment_count=?, registration_count=?, recipients=?
       WHERE scheduled_at=? AND prepared_at IS NULL`, now, Buffer.from(paymentBytes), Buffer.from(registrationBytes), payments.results.length, students.length, JSON.stringify(config.recipients), cutoff),
